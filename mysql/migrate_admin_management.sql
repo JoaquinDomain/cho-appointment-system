@@ -23,15 +23,18 @@
 --   * MySQL 8.0.16 or newer (CHECK constraints are enforced from 8.0.16; the
 --     schema also uses utf8mb4_0900_ai_ci, which MariaDB does not support).
 --     The script aborts on older servers and on MariaDB.
---   * Privileges (minimum): SELECT on the migrated tables, ALTER, CREATE and
---     CREATE TEMPORARY TABLES. No DROP privilege is needed (the guard tables are
---     TEMPORARY and vanish with the session) and no INSERT/UPDATE/DELETE.
---     The restricted application account (cho_app: SELECT/INSERT/UPDATE/DELETE/
---     ALTER/CREATE) deliberately lacks CREATE TEMPORARY TABLES and cannot run
---     this file; a DBA account runs it once, the app only reads the result.
+--   * Privileges (minimum): SELECT on the migrated tables, ALTER and CREATE.
+--     No DROP, no INSERT/UPDATE/DELETE and no temporary-table privilege: the
+--     assertions create no object at all. This is within the production
+--     migration account's grant set (choapp_migrator: SELECT, INSERT, UPDATE,
+--     DELETE, CREATE, REFERENCES, INDEX, ALTER) - the account cannot create
+--     temporary tables and does not need to.
 --   * Tested on MySQL 8.0.45 and 8.4.9 (security-tests/admin-migration-audit.mjs,
---     129 assertions each). Uses only 8.0/8.4 syntax. MariaDB is rejected because
---     the schema collation utf8mb4_0900_ai_ci does not exist there.
+--     129 assertions each) and on 8.0.46 with the production migration grant set
+--     (SELECT, INSERT, UPDATE, DELETE, CREATE, REFERENCES, INDEX, ALTER - that
+--     is, with no temporary-table privilege at all). Uses only 8.0/8.4 syntax.
+--     MariaDB is rejected because the schema collation utf8mb4_0900_ai_ci does
+--     not exist there.
 --   * Do NOT run with `mysql --force`: a failed validation must stop the run.
 --
 -- Apply
@@ -55,13 +58,13 @@
 --   table to make the migration pass.
 --
 -- Validation mechanism
---   A TEMPORARY ledger table is pre-loaded with one row per assertion ("ok").
---   A failing check re-inserts its own assertion name, which the primary key
---   rejects regardless of the server's sql_mode, for example:
---     ERROR 1062 (23000): Duplicate entry 'admin_users_role_invalid__fix_
---     listed_rows_then_rerun' for key 'cho_admin_migration_guard.PRIMARY'
---   No stored procedure, no persistent object, no reliance on CHECK
---   enforcement, and the session sql_mode is never modified.
+--   A failing check executes a statement that references a column name which
+--   does not exist, so MySQL aborts the run with, for example:
+--     ERROR 1054 (42S22): Unknown column 'admin_users_role_invalid__fix_
+--     listed_rows_then_rerun' in 'field list'
+--   The assertion name is the diagnostic. It needs no temporary table, no
+--   stored procedure and no extra privilege, creates no schema object, behaves
+--   the same under any sql_mode and writes nothing to any table.
 
 -- ---------------------------------------------------------------------------
 -- STAGE 1 - preconditions and validation (no schema changes in this stage)
@@ -178,47 +181,10 @@ SET @cho_must_change_type := IF(@cho_must_change_exists = 1, (
 --   SELECT id, COUNT(*) FROM admin_audit_log GROUP BY id HAVING COUNT(*) > 1;
 --   SELECT id FROM admin_audit_log WHERE id IS NULL;
 -- ---------------------------------------------------------------------------
-DROP TEMPORARY TABLE IF EXISTS `cho_admin_migration_guard`;
-CREATE TEMPORARY TABLE `cho_admin_migration_guard` (
-  `assertion` VARCHAR(128) NOT NULL,
-  PRIMARY KEY (`assertion`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES
-  ('server_is_mysql_8_0_16_or_newer__upgrade_before_migrating'),
-  ('server_is_not_mariadb__use_mysql_8'),
-  ('admin_users_table_missing__apply_mysql_schema_sql_first'),
-  ('admin_users_role_type_incompatible__fix_column_then_rerun'),
-  ('admin_users_is_active_type_incompatible__fix_column_then_rerun'),
-  ('admin_users_must_change_type_incompatible__fix_column'),
-  ('admin_users_check_constraint_name_taken__resolve_manually'),
-  ('admin_users_role_invalid__fix_listed_rows_then_rerun'),
-  ('admin_users_duplicate_usernames__resolve_rows_then_rerun'),
-  ('admin_audit_log_id_negative__convert_manually'),
-  ('admin_audit_log_actor_email_definition_incompatible'),
-  ('admin_audit_log_action_definition_incompatible'),
-  ('admin_audit_log_target_email_definition_incompatible'),
-  ('admin_audit_log_details_definition_incompatible'),
-  ('admin_audit_log_ip_address_definition_incompatible'),
-  ('admin_audit_log_created_at_definition_incompatible'),
-  ('admin_audit_log_table_collation_not_canonical__convert_manually'),
-  ('admin_audit_log_actor_email_charset_or_collation_incompatible'),
-  ('admin_audit_log_action_charset_or_collation_incompatible'),
-  ('admin_audit_log_target_email_charset_or_collation_incompatible'),
-  ('admin_audit_log_details_charset_or_collation_incompatible'),
-  ('admin_audit_log_ip_address_charset_or_collation_incompatible'),
-  ('admin_audit_log_created_at_charset_or_collation_incompatible'),
-  ('admin_audit_log_target_email_key_too_long__shorten_column'),
-  ('admin_audit_log_created_at_key_too_long__shorten_column'),
-  ('admin_users_is_active_invalid__fix_listed_rows_then_rerun'),
-  ('admin_users_must_change_invalid__fix_rows_then_rerun'),
-  ('admin_audit_log_id_type_incompatible__convert_manually'),
-  ('admin_audit_log_pk_conflict__resolve_manually_then_rerun'),
-  ('admin_audit_log_id_null_or_duplicate__fix_rows_then_rerun');
 
 SET @cho_sql := IF(
   @cho_version_num < 80016,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''server_is_mysql_8_0_16_or_newer__upgrade_before_migrating'')',
+  'SELECT `server_is_mysql_8_0_16_or_newer__upgrade_before_migrating` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -227,7 +193,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_is_mariadb = 1,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''server_is_not_mariadb__use_mysql_8'')',
+  'SELECT `server_is_not_mariadb__use_mysql_8` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -236,7 +202,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_admin_users_exists = 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_users_table_missing__apply_mysql_schema_sql_first'')',
+  'SELECT `admin_users_table_missing__apply_mysql_schema_sql_first` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -245,7 +211,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_role_exists = 1 AND @cho_role_type NOT IN ('varchar', 'char', 'enum', 'text', 'tinytext'),
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_users_role_type_incompatible__fix_column_then_rerun'')',
+  'SELECT `admin_users_role_type_incompatible__fix_column_then_rerun` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -254,7 +220,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_active_exists = 1 AND @cho_active_type NOT IN ('tinyint', 'smallint', 'mediumint', 'int', 'bigint', 'bit'),
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_users_is_active_type_incompatible__fix_column_then_rerun'')',
+  'SELECT `admin_users_is_active_type_incompatible__fix_column_then_rerun` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -263,7 +229,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_must_change_exists = 1 AND @cho_must_change_type NOT IN ('tinyint', 'smallint', 'mediumint', 'int', 'bigint', 'bit'),
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_users_must_change_type_incompatible__fix_column'')',
+  'SELECT `admin_users_must_change_type_incompatible__fix_column` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -272,7 +238,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_check_name_conflict > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_users_check_constraint_name_taken__resolve_manually'')',
+  'SELECT `admin_users_check_constraint_name_taken__resolve_manually` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -534,7 +500,7 @@ EXECUTE cho_count;
 DEALLOCATE PREPARE cho_count;
 SET @cho_sql := IF(
   @cho_bad_role > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_users_role_invalid__fix_listed_rows_then_rerun'')',
+  'SELECT `admin_users_role_invalid__fix_listed_rows_then_rerun` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -543,7 +509,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_bad_active > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_users_is_active_invalid__fix_listed_rows_then_rerun'')',
+  'SELECT `admin_users_is_active_invalid__fix_listed_rows_then_rerun` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -552,7 +518,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_bad_must_change > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_users_must_change_invalid__fix_rows_then_rerun'')',
+  'SELECT `admin_users_must_change_invalid__fix_rows_then_rerun` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -561,7 +527,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_duplicate_usernames > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_users_duplicate_usernames__resolve_rows_then_rerun'')',
+  'SELECT `admin_users_duplicate_usernames__resolve_rows_then_rerun` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -570,7 +536,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_audit_id_exists = 1 AND @cho_audit_id_data_type NOT IN ('tinyint', 'smallint', 'mediumint', 'int', 'bigint'),
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_id_type_incompatible__convert_manually'')',
+  'SELECT `admin_audit_log_id_type_incompatible__convert_manually` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -579,7 +545,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_audit_exists = 1 AND @cho_audit_pk_columns > 0 AND NOT (@cho_audit_pk_columns = 1 AND @cho_audit_pk_is_id_only = 1),
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_pk_conflict__resolve_manually_then_rerun'')',
+  'SELECT `admin_audit_log_pk_conflict__resolve_manually_then_rerun` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -588,7 +554,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_audit_id_exists = 1 AND (@cho_audit_null_ids > 0 OR @cho_audit_duplicate_ids > 0),
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_id_null_or_duplicate__fix_rows_then_rerun'')',
+  'SELECT `admin_audit_log_id_null_or_duplicate__fix_rows_then_rerun` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -597,7 +563,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_audit_negative_ids > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_id_negative__convert_manually'')',
+  'SELECT `admin_audit_log_id_negative__convert_manually` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -606,7 +572,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_bad_audit_actor_email > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_actor_email_definition_incompatible'')',
+  'SELECT `admin_audit_log_actor_email_definition_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -614,7 +580,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_action > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_action_definition_incompatible'')',
+  'SELECT `admin_audit_log_action_definition_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -622,7 +588,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_target_email > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_target_email_definition_incompatible'')',
+  'SELECT `admin_audit_log_target_email_definition_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -630,7 +596,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_details > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_details_definition_incompatible'')',
+  'SELECT `admin_audit_log_details_definition_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -638,7 +604,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_ip_address > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_ip_address_definition_incompatible'')',
+  'SELECT `admin_audit_log_ip_address_definition_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -646,7 +612,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_created_at > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_created_at_definition_incompatible'')',
+  'SELECT `admin_audit_log_created_at_definition_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -654,7 +620,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_table_collation > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_table_collation_not_canonical__convert_manually'')',
+  'SELECT `admin_audit_log_table_collation_not_canonical__convert_manually` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -662,7 +628,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_actor_email_charset > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_actor_email_charset_or_collation_incompatible'')',
+  'SELECT `admin_audit_log_actor_email_charset_or_collation_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -670,7 +636,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_action_charset > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_action_charset_or_collation_incompatible'')',
+  'SELECT `admin_audit_log_action_charset_or_collation_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -678,7 +644,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_target_email_charset > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_target_email_charset_or_collation_incompatible'')',
+  'SELECT `admin_audit_log_target_email_charset_or_collation_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -686,7 +652,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_details_charset > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_details_charset_or_collation_incompatible'')',
+  'SELECT `admin_audit_log_details_charset_or_collation_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -694,7 +660,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_ip_address_charset > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_ip_address_charset_or_collation_incompatible'')',
+  'SELECT `admin_audit_log_ip_address_charset_or_collation_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -702,7 +668,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_bad_audit_created_at_charset > 0,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_created_at_charset_or_collation_incompatible'')',
+  'SELECT `admin_audit_log_created_at_charset_or_collation_incompatible` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -710,7 +676,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_key_bytes_target_email IS NOT NULL AND @cho_key_bytes_target_email > @cho_key_limit,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_target_email_key_too_long__shorten_column'')',
+  'SELECT `admin_audit_log_target_email_key_too_long__shorten_column` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -718,13 +684,12 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_key_bytes_created_at IS NOT NULL AND @cho_key_bytes_created_at > @cho_key_limit,
-  'INSERT INTO `cho_admin_migration_guard` (`assertion`) VALUES (''admin_audit_log_created_at_key_too_long__shorten_column'')',
+  'SELECT `admin_audit_log_created_at_key_too_long__shorten_column` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
 EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
-DROP TEMPORARY TABLE IF EXISTS `cho_admin_migration_guard`;
 
 -- ---------------------------------------------------------------------------
 -- STAGE 2 - admin_users columns (additive, defaulted, no data rewritten)
@@ -1444,39 +1409,9 @@ SET @cho_final_checks_ok := IF(
   1, 0
 );
 
-DROP TEMPORARY TABLE IF EXISTS `cho_admin_migration_postcheck`;
-CREATE TEMPORARY TABLE `cho_admin_migration_postcheck` (
-  `assertion` VARCHAR(128) NOT NULL,
-  PRIMARY KEY (`assertion`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES
-  ('admin_users_columns_incomplete__rerun_migration'),
-  ('admin_audit_log_columns_incomplete__rerun_migration'),
-  ('admin_audit_log_id_is_not_bigint_unsigned__fix_manually'),
-  ('admin_audit_log_id_is_not_auto_increment__fix_manually'),
-  ('admin_audit_log_primary_key_incomplete__fix_manually'),
-  ('admin_audit_log_id_nullable_or_pk__fix_manually'),
-  ('admin_audit_log_actor_email_definition_incompatible__post'),
-  ('admin_audit_log_action_definition_incompatible__post'),
-  ('admin_audit_log_target_email_definition_incompatible__post'),
-  ('admin_audit_log_details_definition_incompatible__post'),
-  ('admin_audit_log_ip_address_definition_incompatible__post'),
-  ('admin_audit_log_created_at_definition_incompatible__post'),
-  ('admin_audit_log_actor_email_charset_incorrect__post'),
-  ('admin_audit_log_action_charset_incorrect__post'),
-  ('admin_audit_log_target_email_charset_incorrect__post'),
-  ('admin_audit_log_details_charset_incorrect__post'),
-  ('admin_audit_log_ip_address_charset_incorrect__post'),
-  ('admin_audit_log_created_at_charset_incorrect__post'),
-  ('admin_audit_log_table_collation_not_canonical__post'),
-  ('admin_audit_created_index_incomplete__rerun_migration'),
-  ('admin_audit_target_index_incomplete__rerun_migration'),
-  ('admin_users_check_constraints_incomplete__rerun_migration');
-
 SET @cho_sql := IF(
   @cho_final_users_cols <> 6,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_users_columns_incomplete__rerun_migration'')',
+  'SELECT `admin_users_columns_incomplete__rerun_migration` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1485,7 +1420,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_final_audit_cols <> 7,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_columns_incomplete__rerun_migration'')',
+  'SELECT `admin_audit_log_columns_incomplete__rerun_migration` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1494,7 +1429,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_final_id_type <> 'bigint unsigned',
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_id_is_not_bigint_unsigned__fix_manually'')',
+  'SELECT `admin_audit_log_id_is_not_bigint_unsigned__fix_manually` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1503,7 +1438,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_final_id_extra NOT LIKE '%auto_increment%',
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_id_is_not_auto_increment__fix_manually'')',
+  'SELECT `admin_audit_log_id_is_not_auto_increment__fix_manually` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1512,7 +1447,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_final_id_nullable <> 'NO',
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_id_nullable_or_pk__fix_manually'')',
+  'SELECT `admin_audit_log_id_nullable_or_pk__fix_manually` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1521,7 +1456,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_final_pk_ok = 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_primary_key_incomplete__fix_manually'')',
+  'SELECT `admin_audit_log_primary_key_incomplete__fix_manually` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1530,7 +1465,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_final_created_idx <> 1,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_created_index_incomplete__rerun_migration'')',
+  'SELECT `admin_audit_created_index_incomplete__rerun_migration` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1539,7 +1474,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_final_target_idx <> 1,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_target_index_incomplete__rerun_migration'')',
+  'SELECT `admin_audit_target_index_incomplete__rerun_migration` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1548,7 +1483,7 @@ DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
   @cho_post_bad_audit_actor_email > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_actor_email_definition_incompatible__post'')',
+  'SELECT `admin_audit_log_actor_email_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1556,7 +1491,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_audit_action > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_action_definition_incompatible__post'')',
+  'SELECT `admin_audit_log_action_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1564,7 +1499,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_audit_target_email > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_target_email_definition_incompatible__post'')',
+  'SELECT `admin_audit_log_target_email_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1572,7 +1507,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_audit_details > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_details_definition_incompatible__post'')',
+  'SELECT `admin_audit_log_details_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1580,7 +1515,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_audit_ip_address > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_ip_address_definition_incompatible__post'')',
+  'SELECT `admin_audit_log_ip_address_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1588,7 +1523,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_audit_created_at > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_created_at_definition_incompatible__post'')',
+  'SELECT `admin_audit_log_created_at_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1596,7 +1531,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_table_collation > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_table_collation_not_canonical__post'')',
+  'SELECT `admin_audit_log_table_collation_not_canonical__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1604,7 +1539,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_audit_actor_email_charset > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_actor_email_charset_incorrect__post'')',
+  'SELECT `admin_audit_log_actor_email_charset_incorrect__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1612,7 +1547,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_audit_action_charset > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_action_charset_incorrect__post'')',
+  'SELECT `admin_audit_log_action_charset_incorrect__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1620,7 +1555,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_audit_target_email_charset > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_target_email_charset_incorrect__post'')',
+  'SELECT `admin_audit_log_target_email_charset_incorrect__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1628,7 +1563,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_audit_details_charset > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_details_charset_incorrect__post'')',
+  'SELECT `admin_audit_log_details_charset_incorrect__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1636,7 +1571,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_audit_ip_address_charset > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_ip_address_charset_incorrect__post'')',
+  'SELECT `admin_audit_log_ip_address_charset_incorrect__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1644,7 +1579,7 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_post_bad_audit_created_at_charset > 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_audit_log_created_at_charset_incorrect__post'')',
+  'SELECT `admin_audit_log_created_at_charset_incorrect__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1652,14 +1587,12 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 SET @cho_sql := IF(
   @cho_final_checks_ok = 0,
-  'INSERT INTO `cho_admin_migration_postcheck` (`assertion`) VALUES (''admin_users_check_constraints_incomplete__rerun_migration'')',
+  'SELECT `admin_users_check_constraints_incomplete__rerun_migration` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
 EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
-
-DROP TEMPORARY TABLE IF EXISTS `cho_admin_migration_postcheck`;
 
 -- ---------------------------------------------------------------------------
 -- Result: the migration completed without aborting.

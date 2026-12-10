@@ -665,10 +665,9 @@ async function main() {
   })
 
   // ---------------------------------------------------------------- S16
-  // The restricted application account must not be able to run the migration.
-  // MySQL reports the missing CREATE TEMPORARY TABLES privilege as ER_DBACCESS_
-  // DENIED_ERROR (1044), so the test proves the cause instead of matching text:
-  // the same account succeeds once that one privilege is granted.
+  // The restricted application grant set (no CREATE TEMPORARY TABLES) must be
+  // enough to run the migration, and a privilege it genuinely needs must still
+  // be enforced: an account without ALTER is refused and changes nothing.
   await withDb('mig_s16', async (conn, dbName) => {
     await conn.query(LEGACY_ADMIN_USERS)
     await conn.execute('INSERT INTO admin_users (email, password_hash) VALUES (?, ?)', ['admin@cho.gov.ph', HASH_A])
@@ -684,43 +683,56 @@ async function main() {
 
     const appConn = await connect()
     let authenticated = false
-    let denied = null
+    let refused = ''
     try {
       const [one] = await appConn.query('SELECT 1 AS one')
       authenticated = Number(one[0]?.one) === 1
       await appConn.query(MIGRATION)
     } catch (e) {
-      denied = e
+      refused = short(e)
     } finally {
       await appConn.end().catch(() => {})
-    }
-    check('S16', 'the restricted account authenticates but the migration is refused',
-      authenticated && Boolean(denied) && Number(denied?.errno) === 1044,
-      `auth=${authenticated} errno=${denied?.errno} ${short(denied)}`)
-    check('S16', 'the refused run changed nothing',
-      colNames(await columns(conn, 'admin_users')).join(',') === 'created_at,email,password_hash' &&
-        !(await tableExists(conn, 'admin_audit_log')))
-
-    // One extra privilege is the documented difference: it must be sufficient.
-    await admin.query(`GRANT CREATE TEMPORARY TABLES ON \`${dbName}\`.* TO '${restricted}'@'%'`)
-    const appConn2 = await connect()
-    let secondError = ''
-    try {
-      await appConn2.query(MIGRATION)
-    } catch (e) {
-      secondError = short(e)
-    } finally {
-      await appConn2.end().catch(() => {})
       await admin.query(`DROP USER '${restricted}'@'%'`).catch(() => {})
     }
-    check('S16', 'granting only CREATE TEMPORARY TABLES makes the same account succeed',
-      secondError === '' && colNames(await columns(conn, 'admin_users')).length === 9,
-      secondError || 'migration completed')
+    check('S16', 'the restricted application account runs the migration without CREATE TEMPORARY TABLES',
+      authenticated && refused === '' && colNames(await columns(conn, 'admin_users')).length === 9,
+      refused || 'migration completed')
+    check('S16', 'the restricted run created the audit table',
+      await tableExists(conn, 'admin_audit_log'))
+  })
+
+  // S16b: a privilege the migration genuinely needs is still enforced. An
+  // account with CREATE but no ALTER is refused with nothing changed.
+  await withDb('mig_s16b', async (conn, dbName) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await conn.execute('INSERT INTO admin_users (email, password_hash) VALUES (?, ?)', ['admin@cho.gov.ph', HASH_A])
+    const noAlter = `cho_noalter_${Date.now()}`.slice(0, 30)
+    await admin.query(`CREATE USER '${noAlter}'@'%' IDENTIFIED BY 'Test-Password-123'`)
+    await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE, CREATE ON \`${dbName}\`.* TO '${noAlter}'@'%'`)
+    const noAlterConn = await mysql.createConnection({
+      host: '127.0.0.1', port: db.port, user: noAlter, password: 'Test-Password-123',
+      database: dbName, multipleStatements: true,
+    })
+    let denied = null
+    try {
+      await noAlterConn.query(MIGRATION)
+    } catch (e) {
+      denied = e
+    } finally {
+      await noAlterConn.end().catch(() => {})
+      await admin.query(`DROP USER '${noAlter}'@'%'`).catch(() => {})
+    }
+    check('S16', 'an account without ALTER is refused and changes nothing',
+      Boolean(denied) && [1044, 1142].includes(Number(denied?.errno)) &&
+        colNames(await columns(conn, 'admin_users')).join(',') === 'created_at,email,password_hash' &&
+        !(await tableExists(conn, 'admin_audit_log')),
+      `errno=${denied?.errno} ${short(denied)}`)
   })
 
   // ---------------------------------------------------------------- S17
-  // The validation tables are TEMPORARY: they must be gone after a successful
-  // run, so the same names stay free for ordinary objects.
+  // The migration leaves no assertion object behind: the old temporary
+  // validation tables must not exist and their names stay free for ordinary
+  // objects.
   await withDb('mig_s17', async (conn) => {
     await conn.query(LEGACY_ADMIN_USERS)
     await runMigration(conn)
@@ -733,7 +745,7 @@ async function main() {
         namesFree = false
       }
     }
-    check('S17', 'temporary validation tables are cleaned up after a successful run', namesFree)
+    check('S17', 'no assertion table is left behind and the ledger names stay free', namesFree)
   })
 
   // ---------------------------------------------------------------- S18
@@ -913,39 +925,28 @@ async function main() {
       ['auto_increment', /@cho_final_id_extra[\s\S]{0,200}auto_increment/],
       ['primary key shape', /@cho_final_pk_ok\s*=\s*0/],
     ]
-    // Each preload statement is delimited by its own terminating semicolon, so the
-    // two ledgers are parsed independently: a name preloaded into the wrong one
-    // no longer satisfies the check for the other.
-    const preloadOf = (table) => {
-      const start = MIGRATION.indexOf(`INSERT INTO \`${table}\` (\`assertion\`) VALUES`)
-      if (start === -1) return new Set()
-      const end = MIGRATION.indexOf(';', start)
-      const block = MIGRATION.slice(start, end)
-      return new Set([...block.matchAll(/\('([a-z0-9_]+)'\)/g)].map((m) => m[1]))
-    }
-    const raised = [...MIGRATION.matchAll(
-      /INSERT INTO `(cho_admin_migration_(?:guard|postcheck))` \(`assertion`\) VALUES \(''([a-z0-9_]+)''\)/g
-    )].map((m) => ({ ledger: m[1], name: m[2] }))
-    const guardPreload = preloadOf('cho_admin_migration_guard')
-    const postPreload = preloadOf('cho_admin_migration_postcheck')
-    const guardRaised = raised.filter((r) => r.ledger === 'cho_admin_migration_guard')
-    const postRaised = raised.filter((r) => r.ledger === 'cho_admin_migration_postcheck')
-    const unarmed = [
-      ...guardRaised.filter((r) => !guardPreload.has(r.name)).map((r) => `guard:${r.name}`),
-      ...postRaised.filter((r) => !postPreload.has(r.name)).map((r) => `post:${r.name}`),
-    ]
-    const wrongLedger = [
-      ...guardRaised.filter((r) => !guardPreload.has(r.name) && postPreload.has(r.name)).map((r) => `guard->post:${r.name}`),
-      ...postRaised.filter((r) => !postPreload.has(r.name) && guardPreload.has(r.name)).map((r) => `post->guard:${r.name}`),
-    ]
-    const overlap = [...guardPreload].filter((n) => postPreload.has(n))
-    check('S24', 'every raised assertion is preloaded in its OWN ledger (duplicate-key abort armed)',
-      unarmed.length === 0 && wrongLedger.length === 0 && overlap.length === 0 &&
-        guardRaised.length > 0 && postRaised.length > 0,
-      `guard=${guardRaised.length}/${guardPreload.size} post=${postRaised.length}/${postPreload.size}` +
-        (unarmed.length ? ` missing: ${unarmed.join(', ')}` : '') +
-        (wrongLedger.length ? ` wrong ledger: ${wrongLedger.join(', ')}` : '') +
-        (overlap.length ? ` overlap: ${overlap.join(', ')}` : ''))
+    // The abort is armed by construction: every payload references a column name
+    // that cannot exist, so there is no preload to keep in sync. Guard and
+    // postcheck identifiers must stay disjoint and unique, and no temporary
+    // table may remain in the file.
+    const payloads = [...MIGRATION.matchAll(
+      /'SELECT `([a-z0-9_]+)` FROM information_schema\.tables LIMIT 0'/g
+    )].map((m) => m[1])
+    const stage6Index = MIGRATION.indexOf('-- STAGE 6')
+    const guardNames = [...MIGRATION.slice(0, stage6Index).matchAll(
+      /SELECT `([a-z0-9_]+)` FROM information_schema\.tables/g
+    )].map((m) => m[1])
+    const postNames = payloads.filter((n) => !guardNames.includes(n))
+    const duplicates = payloads.filter((n, i) => payloads.indexOf(n) !== i)
+    const overlap = guardNames.filter((n) => postNames.includes(n))
+    const tempStatements = (MIGRATION.match(/TEMPORARY TABLE/g) || []).length
+    check('S24', 'every assertion aborts through an unknown column reference (no ledger, no temp table)',
+      payloads.length > 0 && guardNames.length > 0 && postNames.length > 0 &&
+        duplicates.length === 0 && overlap.length === 0 && tempStatements === 0,
+      `guard=${guardNames.length} post=${postNames.length} payloads=${payloads.length}` +
+        (duplicates.length ? ` duplicates: ${duplicates.join(', ')}` : '') +
+        (overlap.length ? ` overlap: ${overlap.join(', ')}` : '') +
+        (tempStatements ? ` temp statements: ${tempStatements}` : ''))
 
     const missing = covers.filter(([, re]) => !re.test(stage6)).map(([label]) => label)
     check('S24', 'stage 6 asserts type, nullability, auto_increment and primary-key shape',
