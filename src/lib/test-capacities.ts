@@ -9,6 +9,7 @@
 // an override therefore inherits the default, so applying the migration never
 // changes the effective capacity of any existing date.
 import { dbQuery, dbRun, dbTransaction, type DbTransaction } from './db/mysql'
+import { insertAdminAudit } from './auth/admin-accounts'
 import { isCreatePrivilegeDenied, isNoSuchTableError } from './db/db-errors'
 import { countBookedTestsBySource } from './quota-count'
 import { fetchQuotaRowsForDate } from './quota-rows'
@@ -487,19 +488,37 @@ export async function setTestCapacity(
   label: string,
   capacity: number,
   walkinCapacity: number,
-  email: string
+  email: string,
+  ipAddress = ''
 ): Promise<void> {
   await ensureTestCapacitiesTable()
-  await dbRun(
-    `INSERT INTO test_capacities
-      (test_label, max_online_capacity, max_walkin_capacity, updated_at, updated_by)
-     VALUES (?, ?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE
-       max_online_capacity = VALUES(max_online_capacity),
-       max_walkin_capacity = VALUES(max_walkin_capacity),
-       updated_at = VALUES(updated_at),
-       updated_by = VALUES(updated_by)`,
-    [label, capacity, walkinCapacity, new Date().toISOString(), email]
+  // The default row is the serialisation point every booking path takes, so
+  // this write queues behind an in-flight booking and the audit row lands in
+  // the same transaction as the change.
+  await dbTransaction(
+    async (tx) => {
+      await tx.query('SELECT test_label FROM test_capacities WHERE test_label = ? FOR UPDATE', [label])
+      await tx.run(
+        `INSERT INTO test_capacities
+          (test_label, max_online_capacity, max_walkin_capacity, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           max_online_capacity = VALUES(max_online_capacity),
+           max_walkin_capacity = VALUES(max_walkin_capacity),
+           updated_at = VALUES(updated_at),
+           updated_by = VALUES(updated_by)`,
+        [label, capacity, walkinCapacity, new Date().toISOString(), email]
+      )
+      await insertAdminAudit(
+        tx,
+        email,
+        'capacity.default_updated',
+        '',
+        `test=${label} online=${capacity} walkin=${walkinCapacity}`,
+        ipAddress
+      )
+    },
+    { readCommitted: true }
   )
 }
 
@@ -513,7 +532,8 @@ export async function setTestCapacityForDate(
   capacity: number,
   walkinCapacity: number,
   email: string,
-  date: string
+  date: string,
+  ipAddress = ''
 ): Promise<void> {
   const ready = await ensureTestCapacityOverridesTable()
   if (!ready) {
@@ -539,6 +559,14 @@ export async function setTestCapacityForDate(
              updated_by = VALUES(updated_by)`,
           [label, date, capacity, walkinCapacity, new Date().toISOString(), email]
         )
+        await insertAdminAudit(
+          tx,
+          email,
+          'capacity.date_updated',
+          '',
+          `test=${label} date=${date} online=${capacity} walkin=${walkinCapacity}`,
+          ipAddress
+        )
       },
       { readCommitted: true }
     )
@@ -557,7 +585,9 @@ export async function setTestCapacityForDate(
 /** Remove a date's override so the test falls back to its default capacity. */
 export async function clearTestCapacityOverride(
   label: string,
-  date: string
+  date: string,
+  email = '',
+  ipAddress = ''
 ): Promise<number> {
   const ready = await ensureTestCapacityOverridesTable()
   if (!ready) {
@@ -566,9 +596,38 @@ export async function clearTestCapacityOverride(
     )
   }
   try {
-    return await dbRun(
-      'DELETE FROM test_capacity_overrides WHERE test_label = ? AND appointment_date = ?',
-      [label, date]
+    return await dbTransaction(
+      async (tx) => {
+        // Same first lock and order as booking and capacity updates: the
+        // default row for this test. Without it the delete could interleave
+        // with a booking that is counting against the override it removes.
+        await tx.query('SELECT test_label FROM test_capacities WHERE test_label = ? FOR UPDATE', [label])
+        const existing = await tx.first<{ max_online_capacity: number | string; max_walkin_capacity: number | string }>(
+          `SELECT max_online_capacity, max_walkin_capacity
+           FROM test_capacity_overrides
+           WHERE test_label = ? AND appointment_date = ?`,
+          [label, date]
+        )
+        const removed = await tx.run(
+          'DELETE FROM test_capacity_overrides WHERE test_label = ? AND appointment_date = ?',
+          [label, date]
+        )
+        if (removed > 0 && email) {
+          const previous = existing
+            ? ` previous_online=${storedCapacity(existing.max_online_capacity)} previous_walkin=${storedCapacity(existing.max_walkin_capacity)}`
+            : ''
+          await insertAdminAudit(
+            tx,
+            email,
+            'capacity.date_cleared',
+            '',
+            `test=${label} date=${date}${previous}`,
+            ipAddress
+          )
+        }
+        return removed
+      },
+      { readCommitted: true }
     )
   } catch (e) {
     const msg = e instanceof Error ? e.message : ''

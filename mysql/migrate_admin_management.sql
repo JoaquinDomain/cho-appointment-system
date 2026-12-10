@@ -30,12 +30,18 @@
 --     DELETE, CREATE, REFERENCES, INDEX, ALTER) - the account cannot create
 --     temporary tables and does not need to.
 --   * Tested on MySQL 8.0.45 and 8.4.9 (security-tests/admin-migration-audit.mjs,
---     129 assertions each) and on 8.0.46 with the production migration grant set
+--     146 assertions each) and on 8.0.46 with the production migration grant set
 --     (SELECT, INSERT, UPDATE, DELETE, CREATE, REFERENCES, INDEX, ALTER - that
 --     is, with no temporary-table privilege at all). Uses only 8.0/8.4 syntax.
 --     MariaDB is rejected because the schema collation utf8mb4_0900_ai_ci does
 --     not exist there.
---   * Do NOT run with `mysql --force`: a failed validation must stop the run.
+--   * Do NOT run with `mysql --force`. That option tells the client to keep
+--     going after a failed statement, including a failed assertion, so every
+--     later stage would run against a schema the preflight already rejected.
+--     No SQL guard can make --force safe: the guard's own error is precisely
+--     what --force suppresses. Run without it and check the client's exit
+--     code; the final result row reports FAILED rather than OK if a
+--     postcondition did not land.
 --
 -- Apply
 --   mysqldump -h 127.0.0.1 -u <dbuser> -p bcho_lab_appointment \
@@ -165,13 +171,19 @@ SET @cho_must_change_type := IF(@cho_must_change_exists = 1, (
 -- unsupported server aborts with its own message before any data is read.
 -- ---------------------------------------------------------------------------
 -- ---------------------------------------------------------------------------
--- Assertion ledger.
+-- Assertion mechanism.
 --
--- The table is pre-loaded with one row per assertion. A check that fails
--- re-inserts its own name, so the primary key rejects it (ERROR 1062) and the
--- run stops with the failing assertion in the message. This works on any
--- sql_mode, needs no stored procedure, creates no persistent object and never
+-- A check that fails executes a statement that references a column name which
+-- does not exist, so MySQL stops the run with
+--   ERROR 1054 (42S22): Unknown column '<assertion_name>' in 'field list'
+-- and the assertion name itself is the diagnostic. It creates no table, needs
+-- no stored procedure and no extra privilege, works on any sql_mode and never
 -- changes the session configuration.
+--
+-- MySQL's client --force option ignores that error like any other, which is
+-- exactly why this file must not be run with it (see "Do NOT run with --force"
+-- above). No SQL guard can make --force safe: the guard's own error is the
+-- thing --force suppresses.
 --
 -- Diagnose a failure with, for example:
 --   SELECT email, role, is_active, must_change_password FROM admin_users
@@ -794,6 +806,7 @@ SET @cho_username_idx_ok := (
   WHERE table_schema = DATABASE() AND table_name = 'admin_users'
     AND index_name = 'uq_admin_username' AND column_name = 'username'
     AND seq_in_index = 1 AND non_unique = 0 AND sub_part IS NULL
+    AND index_type = 'BTREE' AND collation = 'A'
 );
 SET @cho_ddl := IF(
   @cho_username_idx_rows = 0,
@@ -803,6 +816,24 @@ SET @cho_ddl := IF(
     'DO 0',
     'ALTER TABLE admin_users DROP INDEX uq_admin_username, ADD UNIQUE KEY uq_admin_username (username)'
   )
+);
+PREPARE cho_stmt FROM @cho_ddl;
+EXECUTE cho_stmt;
+DEALLOCATE PREPARE cho_stmt;
+
+-- Visibility is a separate property: MySQL keeps an index invisible across a
+-- combined DROP INDEX + ADD KEY with the same name, so the rebuild above can
+-- leave an invisible index in place. Repair it explicitly, after the definition
+-- is known good. Metadata only; no data is touched.
+SET @cho_username_idx_visible := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE() AND table_name = 'admin_users'
+    AND index_name = 'uq_admin_username' AND is_visible = 'YES'
+);
+SET @cho_ddl := IF(
+  @cho_username_idx_rows >= 1 AND @cho_username_idx_visible = 0,
+  'ALTER TABLE admin_users ALTER INDEX uq_admin_username VISIBLE',
+  'DO 0'
 );
 PREPARE cho_stmt FROM @cho_ddl;
 EXECUTE cho_stmt;
@@ -1016,7 +1047,7 @@ SET @cho_created_idx_ok := (
   WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
     AND index_name = 'idx_admin_audit_created'
     AND column_name = 'created_at' AND non_unique = 1 AND sub_part IS NULL
-    AND seq_in_index = 1
+    AND seq_in_index = 1 AND index_type = 'BTREE' AND collation = 'A'
 );
 SET @cho_ddl := IF(
   @cho_created_idx_rows = 0,
@@ -1026,6 +1057,19 @@ SET @cho_ddl := IF(
     'DO 0',
     'ALTER TABLE admin_audit_log DROP INDEX idx_admin_audit_created, ADD KEY idx_admin_audit_created (created_at)'
   )
+);
+PREPARE cho_stmt FROM @cho_ddl;
+EXECUTE cho_stmt;
+DEALLOCATE PREPARE cho_stmt;
+SET @cho_created_idx_visible := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
+    AND index_name = 'idx_admin_audit_created' AND is_visible = 'YES'
+);
+SET @cho_ddl := IF(
+  @cho_created_idx_rows >= 1 AND @cho_created_idx_visible = 0,
+  'ALTER TABLE admin_audit_log ALTER INDEX idx_admin_audit_created VISIBLE',
+  'DO 0'
 );
 PREPARE cho_stmt FROM @cho_ddl;
 EXECUTE cho_stmt;
@@ -1041,7 +1085,7 @@ SET @cho_target_idx_ok := (
   WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
     AND index_name = 'idx_admin_audit_target'
     AND column_name = 'target_email' AND non_unique = 1 AND sub_part IS NULL
-    AND seq_in_index = 1
+    AND seq_in_index = 1 AND index_type = 'BTREE' AND collation = 'A'
 );
 SET @cho_ddl := IF(
   @cho_target_idx_rows = 0,
@@ -1055,119 +1099,210 @@ SET @cho_ddl := IF(
 PREPARE cho_stmt FROM @cho_ddl;
 EXECUTE cho_stmt;
 DEALLOCATE PREPARE cho_stmt;
+SET @cho_target_idx_visible := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
+    AND index_name = 'idx_admin_audit_target' AND is_visible = 'YES'
+);
+SET @cho_ddl := IF(
+  @cho_target_idx_rows >= 1 AND @cho_target_idx_visible = 0,
+  'ALTER TABLE admin_audit_log ALTER INDEX idx_admin_audit_target VISIBLE',
+  'DO 0'
+);
+PREPARE cho_stmt FROM @cho_ddl;
+EXECUTE cho_stmt;
+DEALLOCATE PREPARE cho_stmt;
 
 -- ---------------------------------------------------------------------------
--- STAGE 5 - CHECK constraints: verify the DEFINITION, not only the name.
---   * missing             -> add
---   * same name, same rule -> leave alone (idempotent rerun)
---   * same name, other rule -> drop and re-add (CHECK clauses are metadata; the
---     table holds no rows in the constraint, the data was validated in stage 1,
---     and a stricter/looser leftover clause is exactly the silent drift this
---     step exists to remove)
+-- STAGE 5 - CHECK constraints: verify the DEFINITION and the ENFORCEMENT state,
+-- not only the name.
+--   * missing                    -> add (enforced by default)
+--   * same rule, ENFORCED = YES  -> leave alone (idempotent rerun)
+--   * same rule, ENFORCED = NO   -> ALTER CHECK ... ENFORCED (metadata only, no
+--                                   rebuild, no data touched)
+--   * same name, different rule  -> drop and re-add
 --   * name used by a non-CHECK constraint -> stage 1 aborted before any DDL
+--
+-- The clause is never normalised as a whole. CHECK_CLAUSE comes back with the
+-- literals escaped (\' for the quote) and wrapped in a charset introducer, so
+-- the text is first unescaped, then split on the quote character: the pieces
+-- between quotes are the literals and are compared byte for byte, and the
+-- remainder is a skeleton containing no quote at all. The skeleton is compared
+-- exactly against the renderings MySQL 8.0 produces; anything else fails.
+--   role                 IN ('admin','superadmin') -> 2 literals, 4 quote chars
+--   is_active            IN (0,1)                  -> no literals
+--   must_change_password IN (0,1)                  -> no literals
+--
+-- Every count is scoped to the expected constraint NAME as well as the clause.
+-- Counting clauses alone lets a differently named constraint that happens to
+-- carry the canonical rule satisfy the count, so a wrongly defined
+-- chk_admin_users_<x> would be left in place; the run then fails at stage 6
+-- instead of repairing it. A constraint under another name is never dropped,
+-- renamed or modified by this stage.
+-- A clause that renders differently on a future server fails closed with the
+-- named assertion; extend the accepted list, never loosen the comparison.
 -- ---------------------------------------------------------------------------
--- role must be admin or superadmin
+
+-- role: CHECK (role IN ('admin','superadmin')), must be ENFORCED.
 SET @cho_role_check_exists := (
   SELECT COUNT(*) FROM information_schema.table_constraints
   WHERE table_schema = DATABASE() AND table_name = 'admin_users'
     AND constraint_name = 'chk_admin_users_role' AND constraint_type = 'CHECK'
 );
-SET @cho_role_check_clause := (
-  SELECT cc.CHECK_CLAUSE
-  FROM information_schema.check_constraints cc
-  JOIN information_schema.table_constraints tc
-    ON tc.constraint_schema = cc.constraint_schema
-   AND tc.constraint_name = cc.constraint_name
-   AND tc.constraint_type = 'CHECK'
-  WHERE cc.constraint_schema = DATABASE() AND tc.table_name = 'admin_users'
-    AND cc.constraint_name = 'chk_admin_users_role'
-  LIMIT 1
-);
--- Normalise the stored clause (charset introducers, quotes, backticks,
--- parentheses, backslashes and spacing differ between MySQL 8.0 and 8.4).
-SET @cho_role_check_norm := IFNULL(
-  REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(@cho_role_check_clause),
-    '_utf8mb4', ''), '`', ''), '\\', ''), '''', ''), '"', ''), '(', ''), ')', ''), ' ', ''),
-  ''
-);
+SET @cho_role_check_total := 0;
+SET @cho_role_check_enforced := 0;
+SELECT COUNT(*), IFNULL(SUM(enforced = 'YES'), 0)
+  INTO @cho_role_check_total, @cho_role_check_enforced
+FROM (
+  SELECT
+    (LENGTH(txt) - LENGTH(REPLACE(txt, CHAR(39), ''))) AS quote_count,
+    BINARY SUBSTRING_INDEX(SUBSTRING_INDEX(txt, CHAR(39), 2), CHAR(39), -1) AS lit1,
+    BINARY SUBSTRING_INDEX(SUBSTRING_INDEX(txt, CHAR(39), 4), CHAR(39), -1) AS lit2,
+    REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+      CONCAT(SUBSTRING_INDEX(txt, CHAR(39), 1), '?',
+             SUBSTRING_INDEX(SUBSTRING_INDEX(txt, CHAR(39), 3), CHAR(39), -1), '?',
+             SUBSTRING_INDEX(txt, CHAR(39), -1)),
+      '`', ''), '_utf8mb4', ''), '_utf8mb3', ''), '_latin1', ''),
+      ' in (', 'in('), ' IN (', 'IN('), ', ', ','), ' <= ', '<=') AS skeleton,
+    enforced
+  FROM (
+    SELECT
+      REPLACE(REPLACE(cc.CHECK_CLAUSE, CONCAT(CHAR(92), CHAR(92)), CHAR(92)), CONCAT(CHAR(92), CHAR(39)), CHAR(39)) AS txt,
+      tc.enforced AS enforced
+    FROM information_schema.check_constraints cc
+    JOIN information_schema.table_constraints tc
+      ON tc.constraint_schema = cc.constraint_schema
+     AND tc.constraint_name = cc.constraint_name
+    WHERE tc.constraint_schema = DATABASE()
+      AND tc.table_name = 'admin_users'
+      AND tc.constraint_name = 'chk_admin_users_role'
+      AND tc.constraint_type = 'CHECK'
+  ) AS cho_unescaped
+) AS cho_parsed
+WHERE quote_count = 4
+  AND lit1 = 'admin'
+  AND lit2 = 'superadmin'
+  AND BINARY skeleton IN ('(rolein(?,?))', 'rolein(?,?)');
 SET @cho_ddl := CASE
-  WHEN @cho_role_check_exists = 0 THEN 'ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_role CHECK (role IN (''admin'', ''superadmin''))'
-  WHEN @cho_role_check_norm = 'roleinadmin,superadmin' THEN 'DO 0'
-  ELSE 'ALTER TABLE admin_users DROP CHECK chk_admin_users_role, ADD CONSTRAINT chk_admin_users_role CHECK (role IN (''admin'', ''superadmin''))'
+  WHEN @cho_role_check_exists = 0 AND @cho_role_check_total = 0
+    THEN 'ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_role CHECK (role IN (''admin'', ''superadmin''))'
+  WHEN @cho_role_check_exists = 1 AND @cho_role_check_total = 1 AND @cho_role_check_enforced = 1
+    THEN 'DO 0'
+  WHEN @cho_role_check_exists = 1 AND @cho_role_check_total = 1 AND @cho_role_check_enforced = 0
+    THEN 'ALTER TABLE admin_users ALTER CHECK chk_admin_users_role ENFORCED'
+  WHEN @cho_role_check_exists = 1
+    THEN 'ALTER TABLE admin_users DROP CHECK chk_admin_users_role, ADD CONSTRAINT chk_admin_users_role CHECK (role IN (''admin'', ''superadmin''))'
+  ELSE 'ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_role CHECK (role IN (''admin'', ''superadmin''))'
 END;
 PREPARE cho_stmt FROM @cho_ddl;
 EXECUTE cho_stmt;
 DEALLOCATE PREPARE cho_stmt;
 
--- is_active must be 0 or 1
+-- is_active: CHECK (is_active IN (0,1)), must be ENFORCED.
 SET @cho_active_check_exists := (
   SELECT COUNT(*) FROM information_schema.table_constraints
   WHERE table_schema = DATABASE() AND table_name = 'admin_users'
     AND constraint_name = 'chk_admin_users_is_active' AND constraint_type = 'CHECK'
 );
-SET @cho_active_check_clause := (
-  SELECT cc.CHECK_CLAUSE
-  FROM information_schema.check_constraints cc
-  JOIN information_schema.table_constraints tc
-    ON tc.constraint_schema = cc.constraint_schema
-   AND tc.constraint_name = cc.constraint_name
-   AND tc.constraint_type = 'CHECK'
-  WHERE cc.constraint_schema = DATABASE() AND tc.table_name = 'admin_users'
-    AND cc.constraint_name = 'chk_admin_users_is_active'
-  LIMIT 1
-);
--- Normalise the stored clause (charset introducers, quotes, backticks,
--- parentheses, backslashes and spacing differ between MySQL 8.0 and 8.4).
-SET @cho_active_check_norm := IFNULL(
-  REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(@cho_active_check_clause),
-    '_utf8mb4', ''), '`', ''), '\\', ''), '''', ''), '"', ''), '(', ''), ')', ''), ' ', ''),
-  ''
-);
+SET @cho_active_check_total := 0;
+SET @cho_active_check_enforced := 0;
+SELECT COUNT(*), IFNULL(SUM(enforced = 'YES'), 0)
+  INTO @cho_active_check_total, @cho_active_check_enforced
+FROM (
+  SELECT
+    (LENGTH(txt) - LENGTH(REPLACE(txt, CHAR(39), ''))) AS quote_count,
+    REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+      txt,
+      '`', ''), '_utf8mb4', ''), '_utf8mb3', ''), '_latin1', ''),
+      ' in (', 'in('), ' IN (', 'IN('), ', ', ','), ' <= ', '<=') AS skeleton,
+    enforced
+  FROM (
+    SELECT
+      REPLACE(REPLACE(cc.CHECK_CLAUSE, CONCAT(CHAR(92), CHAR(92)), CHAR(92)), CONCAT(CHAR(92), CHAR(39)), CHAR(39)) AS txt,
+      tc.enforced AS enforced
+    FROM information_schema.check_constraints cc
+    JOIN information_schema.table_constraints tc
+      ON tc.constraint_schema = cc.constraint_schema
+     AND tc.constraint_name = cc.constraint_name
+    WHERE tc.constraint_schema = DATABASE()
+      AND tc.table_name = 'admin_users'
+      AND tc.constraint_name = 'chk_admin_users_is_active'
+      AND tc.constraint_type = 'CHECK'
+  ) AS cho_unescaped
+) AS cho_parsed
+WHERE quote_count = 0
+  AND BINARY skeleton IN ('(is_activein(0,1))', 'is_activein(0,1)');
 SET @cho_ddl := CASE
-  WHEN @cho_active_check_exists = 0 THEN 'ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_is_active CHECK (is_active IN (0, 1))'
-  WHEN @cho_active_check_norm = 'is_activein0,1' THEN 'DO 0'
-  ELSE 'ALTER TABLE admin_users DROP CHECK chk_admin_users_is_active, ADD CONSTRAINT chk_admin_users_is_active CHECK (is_active IN (0, 1))'
+  WHEN @cho_active_check_exists = 0 AND @cho_active_check_total = 0
+    THEN 'ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_is_active CHECK (is_active IN (0, 1))'
+  WHEN @cho_active_check_exists = 1 AND @cho_active_check_total = 1 AND @cho_active_check_enforced = 1
+    THEN 'DO 0'
+  WHEN @cho_active_check_exists = 1 AND @cho_active_check_total = 1 AND @cho_active_check_enforced = 0
+    THEN 'ALTER TABLE admin_users ALTER CHECK chk_admin_users_is_active ENFORCED'
+  WHEN @cho_active_check_exists = 1
+    THEN 'ALTER TABLE admin_users DROP CHECK chk_admin_users_is_active, ADD CONSTRAINT chk_admin_users_is_active CHECK (is_active IN (0, 1))'
+  ELSE 'ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_is_active CHECK (is_active IN (0, 1))'
 END;
 PREPARE cho_stmt FROM @cho_ddl;
 EXECUTE cho_stmt;
 DEALLOCATE PREPARE cho_stmt;
 
--- must_change_password must be 0 or 1
+-- must_change_password: CHECK (must_change_password IN (0,1)), must be ENFORCED.
 SET @cho_must_change_check_exists := (
   SELECT COUNT(*) FROM information_schema.table_constraints
   WHERE table_schema = DATABASE() AND table_name = 'admin_users'
     AND constraint_name = 'chk_admin_users_must_change_password' AND constraint_type = 'CHECK'
 );
-SET @cho_must_change_check_clause := (
-  SELECT cc.CHECK_CLAUSE
-  FROM information_schema.check_constraints cc
-  JOIN information_schema.table_constraints tc
-    ON tc.constraint_schema = cc.constraint_schema
-   AND tc.constraint_name = cc.constraint_name
-   AND tc.constraint_type = 'CHECK'
-  WHERE cc.constraint_schema = DATABASE() AND tc.table_name = 'admin_users'
-    AND cc.constraint_name = 'chk_admin_users_must_change_password'
-  LIMIT 1
-);
--- Normalise the stored clause (charset introducers, quotes, backticks,
--- parentheses, backslashes and spacing differ between MySQL 8.0 and 8.4).
-SET @cho_must_change_check_norm := IFNULL(
-  REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(@cho_must_change_check_clause),
-    '_utf8mb4', ''), '`', ''), '\\', ''), '''', ''), '"', ''), '(', ''), ')', ''), ' ', ''),
-  ''
-);
+SET @cho_must_change_check_total := 0;
+SET @cho_must_change_check_enforced := 0;
+SELECT COUNT(*), IFNULL(SUM(enforced = 'YES'), 0)
+  INTO @cho_must_change_check_total, @cho_must_change_check_enforced
+FROM (
+  SELECT
+    (LENGTH(txt) - LENGTH(REPLACE(txt, CHAR(39), ''))) AS quote_count,
+    REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+      txt,
+      '`', ''), '_utf8mb4', ''), '_utf8mb3', ''), '_latin1', ''),
+      ' in (', 'in('), ' IN (', 'IN('), ', ', ','), ' <= ', '<=') AS skeleton,
+    enforced
+  FROM (
+    SELECT
+      REPLACE(REPLACE(cc.CHECK_CLAUSE, CONCAT(CHAR(92), CHAR(92)), CHAR(92)), CONCAT(CHAR(92), CHAR(39)), CHAR(39)) AS txt,
+      tc.enforced AS enforced
+    FROM information_schema.check_constraints cc
+    JOIN information_schema.table_constraints tc
+      ON tc.constraint_schema = cc.constraint_schema
+     AND tc.constraint_name = cc.constraint_name
+    WHERE tc.constraint_schema = DATABASE()
+      AND tc.table_name = 'admin_users'
+      AND tc.constraint_name = 'chk_admin_users_must_change_password'
+      AND tc.constraint_type = 'CHECK'
+  ) AS cho_unescaped
+) AS cho_parsed
+WHERE quote_count = 0
+  AND BINARY skeleton IN ('(must_change_passwordin(0,1))', 'must_change_passwordin(0,1)');
 SET @cho_ddl := CASE
-  WHEN @cho_must_change_check_exists = 0 THEN 'ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_must_change_password CHECK (must_change_password IN (0, 1))'
-  WHEN @cho_must_change_check_norm = 'must_change_passwordin0,1' THEN 'DO 0'
-  ELSE 'ALTER TABLE admin_users DROP CHECK chk_admin_users_must_change_password, ADD CONSTRAINT chk_admin_users_must_change_password CHECK (must_change_password IN (0, 1))'
+  WHEN @cho_must_change_check_exists = 0 AND @cho_must_change_check_total = 0
+    THEN 'ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_must_change_password CHECK (must_change_password IN (0, 1))'
+  WHEN @cho_must_change_check_exists = 1 AND @cho_must_change_check_total = 1 AND @cho_must_change_check_enforced = 1
+    THEN 'DO 0'
+  WHEN @cho_must_change_check_exists = 1 AND @cho_must_change_check_total = 1 AND @cho_must_change_check_enforced = 0
+    THEN 'ALTER TABLE admin_users ALTER CHECK chk_admin_users_must_change_password ENFORCED'
+  WHEN @cho_must_change_check_exists = 1
+    THEN 'ALTER TABLE admin_users DROP CHECK chk_admin_users_must_change_password, ADD CONSTRAINT chk_admin_users_must_change_password CHECK (must_change_password IN (0, 1))'
+  ELSE 'ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_must_change_password CHECK (must_change_password IN (0, 1))'
 END;
 PREPARE cho_stmt FROM @cho_ddl;
 EXECUTE cho_stmt;
 DEALLOCATE PREPARE cho_stmt;
 
 -- ---------------------------------------------------------------------------
--- STAGE 6 - post-conditions. Proves the run actually produced the target shape
--- (a statement skipped with --force fails here instead of passing silently).
+-- STAGE 6 - post-conditions. Proves the run actually produced the target shape:
+-- every admin column definition, the username unique index, the audit id and
+-- primary key, both audit indexes, the table and column collations and all
+-- three CHECK constraints (exact clause and ENFORCED state) are re-read from
+-- information_schema. The final result row is derived from the same booleans,
+-- so it cannot print OK when one of them is false.
 -- ---------------------------------------------------------------------------
 SET @cho_final_users_cols := (
   SELECT COUNT(*) FROM information_schema.columns
@@ -1181,6 +1316,86 @@ SET @cho_final_audit_cols := (
     AND column_name IN ('id', 'actor_email', 'action', 'target_email',
                         'details', 'ip_address', 'created_at')
 );
+-- Admin column DEFINITIONS, not just their presence. Each predicate is the
+-- definition stage 2 establishes; a correctly named column with a different
+-- type, length, nullability or default fails here instead of passing.
+-- Defaults are compared as three distinct states: IS NULL (no default), an
+-- explicit empty string, and a literal value. The two non-NULL states also
+-- require COLUMN_DEFAULT IS NOT NULL, because NOT (COLUMN_DEFAULT = '') is
+-- UNKNOWN for a NULL column and a WHERE discards UNKNOWN, which would let an
+-- incompatible column escape the count. BINARY keeps the metadata collation
+-- from accepting 'Admin' for 'admin'.
+SET @cho_post_bad_admin_role := 0;
+SET @cho_sql := IF(
+  @cho_final_users_cols = 6,
+  'SELECT COUNT(*) INTO @cho_post_bad_admin_role FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ''admin_users'' AND column_name = ''role'' AND NOT (DATA_TYPE = ''varchar'' AND CHARACTER_MAXIMUM_LENGTH = 16 AND IS_NULLABLE = ''NO'' AND COLUMN_DEFAULT IS NOT NULL AND BINARY COLUMN_DEFAULT = ''admin'' AND CHARACTER_SET_NAME = ''utf8mb4'' AND COLLATION_NAME = ''utf8mb4_0900_ai_ci'' AND EXTRA = '''' AND GENERATION_EXPRESSION = '''')',
+  'DO 0'
+);
+PREPARE cho_count FROM @cho_sql;
+EXECUTE cho_count;
+DEALLOCATE PREPARE cho_count;
+SET @cho_post_bad_admin_full_name := 0;
+SET @cho_sql := IF(
+  @cho_final_users_cols = 6,
+  'SELECT COUNT(*) INTO @cho_post_bad_admin_full_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ''admin_users'' AND column_name = ''full_name'' AND NOT (DATA_TYPE = ''varchar'' AND CHARACTER_MAXIMUM_LENGTH = 100 AND IS_NULLABLE = ''NO'' AND COLUMN_DEFAULT IS NOT NULL AND BINARY COLUMN_DEFAULT = '''' AND CHARACTER_SET_NAME = ''utf8mb4'' AND COLLATION_NAME = ''utf8mb4_0900_ai_ci'' AND EXTRA = '''' AND GENERATION_EXPRESSION = '''')',
+  'DO 0'
+);
+PREPARE cho_count FROM @cho_sql;
+EXECUTE cho_count;
+DEALLOCATE PREPARE cho_count;
+SET @cho_post_bad_admin_username := 0;
+SET @cho_sql := IF(
+  @cho_final_users_cols = 6,
+  'SELECT COUNT(*) INTO @cho_post_bad_admin_username FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ''admin_users'' AND column_name = ''username'' AND NOT (DATA_TYPE = ''varchar'' AND CHARACTER_MAXIMUM_LENGTH = 64 AND IS_NULLABLE = ''YES'' AND COLUMN_DEFAULT IS NULL AND CHARACTER_SET_NAME = ''utf8mb4'' AND COLLATION_NAME = ''utf8mb4_0900_ai_ci'' AND EXTRA = '''' AND GENERATION_EXPRESSION = '''')',
+  'DO 0'
+);
+PREPARE cho_count FROM @cho_sql;
+EXECUTE cho_count;
+DEALLOCATE PREPARE cho_count;
+SET @cho_post_bad_admin_is_active := 0;
+SET @cho_sql := IF(
+  @cho_final_users_cols = 6,
+  'SELECT COUNT(*) INTO @cho_post_bad_admin_is_active FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ''admin_users'' AND column_name = ''is_active'' AND NOT (DATA_TYPE = ''tinyint'' AND COLUMN_TYPE IN (''tinyint(1)'', ''tinyint'') AND IS_NULLABLE = ''NO'' AND COLUMN_DEFAULT IS NOT NULL AND BINARY COLUMN_DEFAULT = ''1'' AND EXTRA = '''' AND GENERATION_EXPRESSION = '''')',
+  'DO 0'
+);
+PREPARE cho_count FROM @cho_sql;
+EXECUTE cho_count;
+DEALLOCATE PREPARE cho_count;
+SET @cho_post_bad_admin_must_change := 0;
+SET @cho_sql := IF(
+  @cho_final_users_cols = 6,
+  'SELECT COUNT(*) INTO @cho_post_bad_admin_must_change FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ''admin_users'' AND column_name = ''must_change_password'' AND NOT (DATA_TYPE = ''tinyint'' AND COLUMN_TYPE IN (''tinyint(1)'', ''tinyint'') AND IS_NULLABLE = ''NO'' AND COLUMN_DEFAULT IS NOT NULL AND BINARY COLUMN_DEFAULT = ''0'' AND EXTRA = '''' AND GENERATION_EXPRESSION = '''')',
+  'DO 0'
+);
+PREPARE cho_count FROM @cho_sql;
+EXECUTE cho_count;
+DEALLOCATE PREPARE cho_count;
+SET @cho_post_bad_admin_last_login := 0;
+SET @cho_sql := IF(
+  @cho_final_users_cols = 6,
+  'SELECT COUNT(*) INTO @cho_post_bad_admin_last_login FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ''admin_users'' AND column_name = ''last_login_at'' AND NOT (DATA_TYPE = ''varchar'' AND CHARACTER_MAXIMUM_LENGTH = 32 AND IS_NULLABLE = ''YES'' AND COLUMN_DEFAULT IS NULL AND CHARACTER_SET_NAME = ''utf8mb4'' AND COLLATION_NAME = ''utf8mb4_0900_ai_ci'' AND EXTRA = '''' AND GENERATION_EXPRESSION = '''')',
+  'DO 0'
+);
+PREPARE cho_count FROM @cho_sql;
+EXECUTE cho_count;
+DEALLOCATE PREPARE cho_count;
+
+-- uq_admin_username: exactly one statistics row for the name, and that row is
+-- username at seq 1, unique, no prefix, BTREE, ascending, visible. Counting
+-- matching rows alone would accept a composite UNIQUE (username, email).
+SET @cho_final_username_idx_rows := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE() AND table_name = 'admin_users'
+    AND index_name = 'uq_admin_username'
+);
+SET @cho_final_username_idx_ok := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE() AND table_name = 'admin_users'
+    AND index_name = 'uq_admin_username' AND column_name = 'username'
+    AND seq_in_index = 1 AND non_unique = 0 AND sub_part IS NULL
+    AND index_type = 'BTREE' AND collation = 'A' AND is_visible = 'YES'
+);
+
 SET @cho_final_id_type := (
   SELECT COLUMN_TYPE FROM information_schema.columns
   WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log' AND column_name = 'id'
@@ -1211,17 +1426,32 @@ SET @cho_final_pk_is_id := (
     AND index_name = 'PRIMARY' AND column_name = 'id' AND seq_in_index = 1
 );
 SET @cho_final_pk_ok := IF(@cho_final_pk_columns = 1 AND @cho_final_pk_is_id = 1, 1, 0);
+-- Audit indexes: count the unfiltered statistics rows for the name AND the rows
+-- matching the intended definition. A filtered count alone returns 1 for a
+-- composite index whose extra row fails the predicate.
+SET @cho_final_created_idx_rows := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
+    AND index_name = 'idx_admin_audit_created'
+);
 SET @cho_final_created_idx := (
   SELECT COUNT(*) FROM information_schema.statistics
   WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
     AND index_name = 'idx_admin_audit_created' AND column_name = 'created_at'
     AND non_unique = 1 AND sub_part IS NULL AND seq_in_index = 1
+    AND index_type = 'BTREE' AND collation = 'A' AND is_visible = 'YES'
+);
+SET @cho_final_target_idx_rows := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
+    AND index_name = 'idx_admin_audit_target'
 );
 SET @cho_final_target_idx := (
   SELECT COUNT(*) FROM information_schema.statistics
   WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
     AND index_name = 'idx_admin_audit_target' AND column_name = 'target_email'
     AND non_unique = 1 AND sub_part IS NULL AND seq_in_index = 1
+    AND index_type = 'BTREE' AND collation = 'A' AND is_visible = 'YES'
 );
 SET @cho_post_bad_audit_actor_email := 0;
 SET @cho_sql := IF(
@@ -1348,70 +1578,225 @@ SET @cho_final_checks := (
     AND constraint_type = 'CHECK'
 );
 
--- Recompute the constraint clauses now that stage 5 has run, so the checks
--- below verify the state that actually landed rather than the one read before.
-SET @cho_role_check_clause := (
-  SELECT cc.CHECK_CLAUSE
-  FROM information_schema.check_constraints cc
-  JOIN information_schema.table_constraints tc
-    ON tc.constraint_schema = cc.constraint_schema
-   AND tc.constraint_name = cc.constraint_name
-   AND tc.constraint_type = 'CHECK'
-  WHERE cc.constraint_schema = DATABASE() AND tc.table_name = 'admin_users'
-    AND cc.constraint_name = 'chk_admin_users_role'
-  LIMIT 1
+-- CHECK constraints, post-run: the named constraint must exist exactly once,
+-- carry exactly the intended clause, and be ENFORCED. Re-read after stage 5 so
+-- the state that landed is what gets verified.
+SET @cho_final_role_check_exists := (
+  SELECT COUNT(*) FROM information_schema.table_constraints
+  WHERE table_schema = DATABASE() AND table_name = 'admin_users'
+    AND constraint_name = 'chk_admin_users_role' AND constraint_type = 'CHECK'
 );
-SET @cho_role_check_norm := IFNULL(
-  REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(@cho_role_check_clause),
-    '_utf8mb4', ''), '`', ''), '\\', ''), '''', ''), '"', ''), '(', ''), ')', ''), ' ', ''),
-  ''
-);
+SET @cho_final_role_check_ok := 0;
+SET @cho_final_role_check_enforced := 0;
+SELECT COUNT(*), IFNULL(SUM(enforced = 'YES'), 0)
+  INTO @cho_final_role_check_ok, @cho_final_role_check_enforced
+FROM (
+  SELECT
+    (LENGTH(txt) - LENGTH(REPLACE(txt, CHAR(39), ''))) AS quote_count,
+    BINARY SUBSTRING_INDEX(SUBSTRING_INDEX(txt, CHAR(39), 2), CHAR(39), -1) AS lit1,
+    BINARY SUBSTRING_INDEX(SUBSTRING_INDEX(txt, CHAR(39), 4), CHAR(39), -1) AS lit2,
+    REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+      CONCAT(SUBSTRING_INDEX(txt, CHAR(39), 1), '?',
+             SUBSTRING_INDEX(SUBSTRING_INDEX(txt, CHAR(39), 3), CHAR(39), -1), '?',
+             SUBSTRING_INDEX(txt, CHAR(39), -1)),
+      '`', ''), '_utf8mb4', ''), '_utf8mb3', ''), '_latin1', ''),
+      ' in (', 'in('), ' IN (', 'IN('), ', ', ','), ' <= ', '<=') AS skeleton,
+    enforced
+  FROM (
+    SELECT
+      REPLACE(REPLACE(cc.CHECK_CLAUSE, CONCAT(CHAR(92), CHAR(92)), CHAR(92)), CONCAT(CHAR(92), CHAR(39)), CHAR(39)) AS txt,
+      tc.enforced AS enforced
+    FROM information_schema.check_constraints cc
+    JOIN information_schema.table_constraints tc
+      ON tc.constraint_schema = cc.constraint_schema
+     AND tc.constraint_name = cc.constraint_name
+    WHERE tc.constraint_schema = DATABASE()
+      AND tc.table_name = 'admin_users'
+      AND tc.constraint_name = 'chk_admin_users_role'
+      AND tc.constraint_type = 'CHECK'
+  ) AS cho_unescaped
+) AS cho_parsed
+WHERE quote_count = 4
+  AND lit1 = 'admin'
+  AND lit2 = 'superadmin'
+  AND BINARY skeleton IN ('(rolein(?,?))', 'rolein(?,?)');
 
-SET @cho_active_check_clause := (
-  SELECT cc.CHECK_CLAUSE
-  FROM information_schema.check_constraints cc
-  JOIN information_schema.table_constraints tc
-    ON tc.constraint_schema = cc.constraint_schema
-   AND tc.constraint_name = cc.constraint_name
-   AND tc.constraint_type = 'CHECK'
-  WHERE cc.constraint_schema = DATABASE() AND tc.table_name = 'admin_users'
-    AND cc.constraint_name = 'chk_admin_users_is_active'
-  LIMIT 1
+SET @cho_final_active_check_exists := (
+  SELECT COUNT(*) FROM information_schema.table_constraints
+  WHERE table_schema = DATABASE() AND table_name = 'admin_users'
+    AND constraint_name = 'chk_admin_users_is_active' AND constraint_type = 'CHECK'
 );
-SET @cho_active_check_norm := IFNULL(
-  REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(@cho_active_check_clause),
-    '_utf8mb4', ''), '`', ''), '\\', ''), '''', ''), '"', ''), '(', ''), ')', ''), ' ', ''),
-  ''
-);
+SET @cho_final_active_check_ok := 0;
+SET @cho_final_active_check_enforced := 0;
+SELECT COUNT(*), IFNULL(SUM(enforced = 'YES'), 0)
+  INTO @cho_final_active_check_ok, @cho_final_active_check_enforced
+FROM (
+  SELECT
+    (LENGTH(txt) - LENGTH(REPLACE(txt, CHAR(39), ''))) AS quote_count,
+    REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+      txt,
+      '`', ''), '_utf8mb4', ''), '_utf8mb3', ''), '_latin1', ''),
+      ' in (', 'in('), ' IN (', 'IN('), ', ', ','), ' <= ', '<=') AS skeleton,
+    enforced
+  FROM (
+    SELECT
+      REPLACE(REPLACE(cc.CHECK_CLAUSE, CONCAT(CHAR(92), CHAR(92)), CHAR(92)), CONCAT(CHAR(92), CHAR(39)), CHAR(39)) AS txt,
+      tc.enforced AS enforced
+    FROM information_schema.check_constraints cc
+    JOIN information_schema.table_constraints tc
+      ON tc.constraint_schema = cc.constraint_schema
+     AND tc.constraint_name = cc.constraint_name
+    WHERE tc.constraint_schema = DATABASE()
+      AND tc.table_name = 'admin_users'
+      AND tc.constraint_name = 'chk_admin_users_is_active'
+      AND tc.constraint_type = 'CHECK'
+  ) AS cho_unescaped
+) AS cho_parsed
+WHERE quote_count = 0
+  AND BINARY skeleton IN ('(is_activein(0,1))', 'is_activein(0,1)');
 
-SET @cho_must_change_check_clause := (
-  SELECT cc.CHECK_CLAUSE
-  FROM information_schema.check_constraints cc
-  JOIN information_schema.table_constraints tc
-    ON tc.constraint_schema = cc.constraint_schema
-   AND tc.constraint_name = cc.constraint_name
-   AND tc.constraint_type = 'CHECK'
-  WHERE cc.constraint_schema = DATABASE() AND tc.table_name = 'admin_users'
-    AND cc.constraint_name = 'chk_admin_users_must_change_password'
-  LIMIT 1
+SET @cho_final_must_change_check_exists := (
+  SELECT COUNT(*) FROM information_schema.table_constraints
+  WHERE table_schema = DATABASE() AND table_name = 'admin_users'
+    AND constraint_name = 'chk_admin_users_must_change_password' AND constraint_type = 'CHECK'
 );
-SET @cho_must_change_check_norm := IFNULL(
-  REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(@cho_must_change_check_clause),
-    '_utf8mb4', ''), '`', ''), '\\', ''), '''', ''), '"', ''), '(', ''), ')', ''), ' ', ''),
-  ''
-);
+SET @cho_final_must_change_check_ok := 0;
+SET @cho_final_must_change_check_enforced := 0;
+SELECT COUNT(*), IFNULL(SUM(enforced = 'YES'), 0)
+  INTO @cho_final_must_change_check_ok, @cho_final_must_change_check_enforced
+FROM (
+  SELECT
+    (LENGTH(txt) - LENGTH(REPLACE(txt, CHAR(39), ''))) AS quote_count,
+    REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+      txt,
+      '`', ''), '_utf8mb4', ''), '_utf8mb3', ''), '_latin1', ''),
+      ' in (', 'in('), ' IN (', 'IN('), ', ', ','), ' <= ', '<=') AS skeleton,
+    enforced
+  FROM (
+    SELECT
+      REPLACE(REPLACE(cc.CHECK_CLAUSE, CONCAT(CHAR(92), CHAR(92)), CHAR(92)), CONCAT(CHAR(92), CHAR(39)), CHAR(39)) AS txt,
+      tc.enforced AS enforced
+    FROM information_schema.check_constraints cc
+    JOIN information_schema.table_constraints tc
+      ON tc.constraint_schema = cc.constraint_schema
+     AND tc.constraint_name = cc.constraint_name
+    WHERE tc.constraint_schema = DATABASE()
+      AND tc.table_name = 'admin_users'
+      AND tc.constraint_name = 'chk_admin_users_must_change_password'
+      AND tc.constraint_type = 'CHECK'
+  ) AS cho_unescaped
+) AS cho_parsed
+WHERE quote_count = 0
+  AND BINARY skeleton IN ('(must_change_passwordin(0,1))', 'must_change_passwordin(0,1)');
+
 
 SET @cho_final_checks_ok := IF(
-  @cho_final_checks = 3
-  AND @cho_role_check_norm = 'roleinadmin,superadmin'
-  AND @cho_active_check_norm = 'is_activein0,1'
-  AND @cho_must_change_check_norm = 'must_change_passwordin0,1',
+  @cho_final_role_check_exists = 1 AND @cho_final_role_check_ok = 1 AND @cho_final_role_check_enforced = 1
+  AND @cho_final_active_check_exists = 1 AND @cho_final_active_check_ok = 1 AND @cho_final_active_check_enforced = 1
+  AND @cho_final_must_change_check_exists = 1 AND @cho_final_must_change_check_ok = 1 AND @cho_final_must_change_check_enforced = 1,
+  1, 0
+);
+
+-- Every postcondition, combined. The result row below is derived from this
+-- value, so it can never report OK while a required condition is false - even
+-- if someone runs the file with the mysql client's --force option.
+SET @cho_all_ok := IF(
+  @cho_final_users_cols = 6
+  AND @cho_post_bad_admin_role = 0
+  AND @cho_post_bad_admin_full_name = 0
+  AND @cho_post_bad_admin_username = 0
+  AND @cho_post_bad_admin_is_active = 0
+  AND @cho_post_bad_admin_must_change = 0
+  AND @cho_post_bad_admin_last_login = 0
+  AND @cho_final_username_idx_rows = 1
+  AND @cho_final_username_idx_ok = 1
+  AND @cho_final_audit_cols = 7
+  AND @cho_final_id_type = 'bigint unsigned'
+  AND IFNULL(@cho_final_id_extra, '') LIKE '%auto_increment%'
+  AND @cho_final_id_nullable = 'NO'
+  AND @cho_final_pk_ok = 1
+  AND @cho_final_created_idx_rows = 1
+  AND @cho_final_created_idx = 1
+  AND @cho_final_target_idx_rows = 1
+  AND @cho_final_target_idx = 1
+  AND @cho_post_bad_audit_actor_email = 0
+  AND @cho_post_bad_audit_action = 0
+  AND @cho_post_bad_audit_target_email = 0
+  AND @cho_post_bad_audit_details = 0
+  AND @cho_post_bad_audit_ip_address = 0
+  AND @cho_post_bad_audit_created_at = 0
+  AND @cho_post_bad_table_collation = 0
+  AND @cho_post_bad_audit_actor_email_charset = 0
+  AND @cho_post_bad_audit_action_charset = 0
+  AND @cho_post_bad_audit_target_email_charset = 0
+  AND @cho_post_bad_audit_details_charset = 0
+  AND @cho_post_bad_audit_ip_address_charset = 0
+  AND @cho_post_bad_audit_created_at_charset = 0
+  AND @cho_final_checks_ok = 1,
   1, 0
 );
 
 SET @cho_sql := IF(
   @cho_final_users_cols <> 6,
   'SELECT `admin_users_columns_incomplete__rerun_migration` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+
+SET @cho_sql := IF(
+  @cho_post_bad_admin_role > 0,
+  'SELECT `admin_users_role_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+SET @cho_sql := IF(
+  @cho_post_bad_admin_full_name > 0,
+  'SELECT `admin_users_full_name_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+SET @cho_sql := IF(
+  @cho_post_bad_admin_username > 0,
+  'SELECT `admin_users_username_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+SET @cho_sql := IF(
+  @cho_post_bad_admin_is_active > 0,
+  'SELECT `admin_users_is_active_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+SET @cho_sql := IF(
+  @cho_post_bad_admin_must_change > 0,
+  'SELECT `admin_users_must_change_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+SET @cho_sql := IF(
+  @cho_post_bad_admin_last_login > 0,
+  'SELECT `admin_users_last_login_definition_incompatible__post` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+
+SET @cho_sql := IF(
+  @cho_final_username_idx_rows <> 1 OR @cho_final_username_idx_ok <> 1,
+  'SELECT `admin_users_username_unique_index_incomplete__post` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1426,7 +1811,6 @@ SET @cho_sql := IF(
 PREPARE cho_guard FROM @cho_sql;
 EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
-
 SET @cho_sql := IF(
   @cho_final_id_type <> 'bigint unsigned',
   'SELECT `admin_audit_log_id_is_not_bigint_unsigned__fix_manually` FROM information_schema.tables LIMIT 0',
@@ -1435,7 +1819,6 @@ SET @cho_sql := IF(
 PREPARE cho_guard FROM @cho_sql;
 EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
-
 SET @cho_sql := IF(
   @cho_final_id_extra NOT LIKE '%auto_increment%',
   'SELECT `admin_audit_log_id_is_not_auto_increment__fix_manually` FROM information_schema.tables LIMIT 0',
@@ -1444,7 +1827,6 @@ SET @cho_sql := IF(
 PREPARE cho_guard FROM @cho_sql;
 EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
-
 SET @cho_sql := IF(
   @cho_final_id_nullable <> 'NO',
   'SELECT `admin_audit_log_id_nullable_or_pk__fix_manually` FROM information_schema.tables LIMIT 0',
@@ -1453,7 +1835,6 @@ SET @cho_sql := IF(
 PREPARE cho_guard FROM @cho_sql;
 EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
-
 SET @cho_sql := IF(
   @cho_final_pk_ok = 0,
   'SELECT `admin_audit_log_primary_key_incomplete__fix_manually` FROM information_schema.tables LIMIT 0',
@@ -1464,16 +1845,15 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 
 SET @cho_sql := IF(
-  @cho_final_created_idx <> 1,
+  @cho_final_created_idx_rows <> 1 OR @cho_final_created_idx <> 1,
   'SELECT `admin_audit_created_index_incomplete__rerun_migration` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
 EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
-
 SET @cho_sql := IF(
-  @cho_final_target_idx <> 1,
+  @cho_final_target_idx_rows <> 1 OR @cho_final_target_idx <> 1,
   'SELECT `admin_audit_target_index_incomplete__rerun_migration` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
@@ -1585,9 +1965,59 @@ SET @cho_sql := IF(
 PREPARE cho_guard FROM @cho_sql;
 EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
+
 SET @cho_sql := IF(
-  @cho_final_checks_ok = 0,
-  'SELECT `admin_users_check_constraints_incomplete__rerun_migration` FROM information_schema.tables LIMIT 0',
+  @cho_final_role_check_exists <> 1 OR @cho_final_role_check_ok <> 1,
+  'SELECT `admin_users_check_role_missing_duplicated_or_different` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+SET @cho_sql := IF(
+  @cho_final_role_check_exists = 1 AND @cho_final_role_check_enforced <> 1,
+  'SELECT `admin_users_check_role_not_enforced` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+SET @cho_sql := IF(
+  @cho_final_active_check_exists <> 1 OR @cho_final_active_check_ok <> 1,
+  'SELECT `admin_users_check_is_active_missing_or_different` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+SET @cho_sql := IF(
+  @cho_final_active_check_exists = 1 AND @cho_final_active_check_enforced <> 1,
+  'SELECT `admin_users_check_is_active_not_enforced` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+SET @cho_sql := IF(
+  @cho_final_must_change_check_exists <> 1 OR @cho_final_must_change_check_ok <> 1,
+  'SELECT `admin_users_check_must_change_missing_or_different` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+SET @cho_sql := IF(
+  @cho_final_must_change_check_exists = 1 AND @cho_final_must_change_check_enforced <> 1,
+  'SELECT `admin_users_check_must_change_not_enforced` FROM information_schema.tables LIMIT 0',
+  'DO 0'
+);
+PREPARE cho_guard FROM @cho_sql;
+EXECUTE cho_guard;
+DEALLOCATE PREPARE cho_guard;
+
+SET @cho_sql := IF(
+  @cho_all_ok = 0,
+  'SELECT `admin_management_postconditions_failed__fix_then_rerun` FROM information_schema.tables LIMIT 0',
   'DO 0'
 );
 PREPARE cho_guard FROM @cho_sql;
@@ -1595,43 +2025,110 @@ EXECUTE cho_guard;
 DEALLOCATE PREPARE cho_guard;
 
 -- ---------------------------------------------------------------------------
--- Result: the migration completed without aborting.
+-- Result: derived from @cho_all_ok, never printed unconditionally. If any
+-- required postcondition is false the run has already aborted above; the
+-- IF() below is the second line of defence, so even a run with the client's
+-- --force option (which ignores the abort) cannot print OK.
 -- ---------------------------------------------------------------------------
 SELECT
-  'OK' AS result,
-  'admin account management migration applied' AS message,
+  IF(@cho_all_ok = 1, 'OK', 'FAILED') AS result,
+  IF(@cho_all_ok = 1,
+     'admin account management migration applied',
+     'admin account management migration INCOMPLETE - see the assertion above') AS message,
+  @cho_all_ok AS all_postconditions_ok,
   @cho_final_users_cols AS admin_users_columns,
+  (@cho_post_bad_admin_role + @cho_post_bad_admin_full_name + @cho_post_bad_admin_username
+   + @cho_post_bad_admin_is_active + @cho_post_bad_admin_must_change
+   + @cho_post_bad_admin_last_login) AS admin_column_defects,
+  CONCAT(@cho_final_username_idx_rows, '/', @cho_final_username_idx_ok) AS username_unique_index_rows_ok,
   @cho_final_audit_cols AS admin_audit_log_columns,
   @cho_final_id_type AS audit_id_type,
+  @cho_final_id_extra AS audit_id_extra,
+  @cho_final_pk_ok AS audit_primary_key_ok,
+  CONCAT(@cho_final_created_idx_rows, '/', @cho_final_created_idx) AS created_index_rows_ok,
+  CONCAT(@cho_final_target_idx_rows, '/', @cho_final_target_idx) AS target_index_rows_ok,
+  @cho_post_bad_table_collation AS audit_table_collation_defects,
   @cho_final_checks AS admin_users_check_constraints,
+  @cho_final_role_check_enforced AS role_check_enforced,
+  @cho_final_active_check_enforced AS is_active_check_enforced,
+  @cho_final_must_change_check_enforced AS must_change_check_enforced,
   (SELECT COUNT(*) FROM admin_users) AS admin_accounts,
   (SELECT COUNT(*) FROM admin_users WHERE role = 'superadmin') AS superadmins,
   (SELECT COUNT(*) FROM admin_audit_log) AS audit_rows;
 
--- Post-run verification (run manually, prints PASS/FAIL per object):
---   SELECT 'admin_users columns' AS check_name,
---          IF(COUNT(*) = 6, 'PASS', 'FAIL') AS result
+-- ---------------------------------------------------------------------------
+-- Post-run verification (copy and run manually). Every statement prints PASS or
+-- FAIL, uses aggregates only, and is valid with ONLY_FULL_GROUP_BY enabled: no
+-- non-aggregated column appears in a select list without GROUP BY, and each
+-- index check inspects the COMPLETE definition (row count, column, uniqueness,
+-- prefix length, position) so a composite index cannot pass.
+-- ---------------------------------------------------------------------------
+--   SELECT 'admin_users column definitions' AS check_name,
+--          IF(COUNT(*) = 0, 'PASS', 'FAIL') AS result
 --   FROM information_schema.columns
 --   WHERE table_schema = DATABASE() AND table_name = 'admin_users'
---     AND column_name IN ('role','full_name','username','is_active',
---                         'must_change_password','last_login_at');
+--     AND (   (column_name = 'role' AND NOT (DATA_TYPE = 'varchar'
+--                AND CHARACTER_MAXIMUM_LENGTH = 16 AND IS_NULLABLE = 'NO'
+--                AND COLUMN_DEFAULT IS NOT NULL AND BINARY COLUMN_DEFAULT = 'admin'))
+--          OR (column_name = 'full_name' AND NOT (DATA_TYPE = 'varchar'
+--                AND CHARACTER_MAXIMUM_LENGTH = 100 AND IS_NULLABLE = 'NO'
+--                AND COLUMN_DEFAULT IS NOT NULL AND BINARY COLUMN_DEFAULT = ''))
+--          OR (column_name = 'username' AND NOT (DATA_TYPE = 'varchar'
+--                AND CHARACTER_MAXIMUM_LENGTH = 64 AND IS_NULLABLE = 'YES'
+--                AND COLUMN_DEFAULT IS NULL))
+--          OR (column_name = 'is_active' AND NOT (DATA_TYPE = 'tinyint'
+--                AND COLUMN_TYPE IN ('tinyint(1)', 'tinyint') AND IS_NULLABLE = 'NO'
+--                AND COLUMN_DEFAULT IS NOT NULL AND BINARY COLUMN_DEFAULT = '1'))
+--          OR (column_name = 'must_change_password' AND NOT (DATA_TYPE = 'tinyint'
+--                AND COLUMN_TYPE IN ('tinyint(1)', 'tinyint') AND IS_NULLABLE = 'NO'
+--                AND COLUMN_DEFAULT IS NOT NULL AND BINARY COLUMN_DEFAULT = '0'))
+--          OR (column_name = 'last_login_at' AND NOT (DATA_TYPE = 'varchar'
+--                AND CHARACTER_MAXIMUM_LENGTH = 32 AND IS_NULLABLE = 'YES'
+--                AND COLUMN_DEFAULT IS NULL))
+--       );
+--   SELECT 'admin_users username unique index' AS check_name,
+--          IF(COUNT(*) = 1 AND MAX(column_name) = 'username'
+--             AND MAX(non_unique) = 0 AND MAX(sub_part) IS NULL
+--             AND MAX(seq_in_index) = 1, 'PASS', 'FAIL') AS result
+--   FROM information_schema.statistics
+--   WHERE table_schema = DATABASE() AND table_name = 'admin_users'
+--     AND index_name = 'uq_admin_username';
 --   SELECT 'audit id' AS check_name,
 --          IF(COUNT(*) = 1, 'PASS', 'FAIL') AS result
 --   FROM information_schema.columns
 --   WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
 --     AND column_name = 'id' AND COLUMN_TYPE = 'bigint unsigned'
 --     AND IS_NULLABLE = 'NO' AND EXTRA LIKE '%auto_increment%';
---   SELECT 'audit pk' AS check_name, IF(COUNT(*) = 1, 'PASS', 'FAIL') AS result
+--   SELECT 'audit pk' AS check_name,
+--          IF(COUNT(*) = 1 AND MAX(column_name) = 'id'
+--             AND MAX(seq_in_index) = 1, 'PASS', 'FAIL') AS result
 --   FROM information_schema.statistics
 --   WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
---     AND index_name = 'PRIMARY' AND column_name = 'id';
---   SELECT index_name, column_name, non_unique, sub_part,
---          IF(COUNT(*) = 1 AND MAX(column_name) = 'created_at', 'PASS', 'FAIL') AS result
+--     AND index_name = 'PRIMARY';
+--   SELECT 'audit index idx_admin_audit_created' AS check_name,
+--          IF(COUNT(*) = 1 AND MAX(column_name) = 'created_at'
+--             AND MAX(non_unique) = 1 AND MAX(sub_part) IS NULL
+--             AND MAX(seq_in_index) = 1, 'PASS', 'FAIL') AS result
 --   FROM information_schema.statistics
 --   WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
 --     AND index_name = 'idx_admin_audit_created';
---   SELECT index_name, column_name, non_unique, sub_part,
---          IF(COUNT(*) = 1 AND MAX(column_name) = 'target_email', 'PASS', 'FAIL') AS result
+--   SELECT 'audit index idx_admin_audit_target' AS check_name,
+--          IF(COUNT(*) = 1 AND MAX(column_name) = 'target_email'
+--             AND MAX(non_unique) = 1 AND MAX(sub_part) IS NULL
+--             AND MAX(seq_in_index) = 1, 'PASS', 'FAIL') AS result
 --   FROM information_schema.statistics
 --   WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
 --     AND index_name = 'idx_admin_audit_target';
+--   SELECT 'audit table collation' AS check_name,
+--          IF(COUNT(*) = 1, 'PASS', 'FAIL') AS result
+--   FROM information_schema.tables
+--   WHERE table_schema = DATABASE() AND table_name = 'admin_audit_log'
+--     AND TABLE_COLLATION = 'utf8mb4_0900_ai_ci';
+--   SELECT CONCAT('check ', constraint_name) AS check_name,
+--          IF(enforced = 'YES', 'PASS', 'FAIL') AS result
+--   FROM information_schema.table_constraints
+--   WHERE table_schema = DATABASE() AND table_name = 'admin_users'
+--     AND constraint_name IN ('chk_admin_users_role', 'chk_admin_users_is_active',
+--                             'chk_admin_users_must_change_password')
+--     AND constraint_type = 'CHECK'
+--   ORDER BY constraint_name;

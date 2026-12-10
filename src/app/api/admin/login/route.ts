@@ -19,6 +19,7 @@ import {
   getClientIp,
   limitFromEnv,
 } from '@/lib/security/rate-limit'
+import { crossOriginRejection } from '@/lib/security/origin'
 
 // defaults; overridable via RL_LOGIN_FAIL_LIMIT / RL_LOGIN_FAIL_WINDOW_MS
 const ACCOUNT_FAIL_LIMIT = 5
@@ -33,6 +34,9 @@ const invalidCredentials = () =>
 // Two rate limits: per-IP (every attempt) and per-account (failures only,
 // so a distributed attacker still cannot brute-force one account).
 export async function POST(req: Request) {
+
+  const originError = crossOriginRejection(req)
+  if (originError) return originError
   const ip = getClientIp(req)
   const ipLimit = limitFromEnv('RL_LOGIN_IP', 10, 10 * 60 * 1000)
   const rl = checkRateLimit(`login:${ip}`, ipLimit.limit, ipLimit.windowMs)

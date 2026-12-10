@@ -15,6 +15,7 @@ import { isMissingContactColumn, ensureContactColumn } from '@/lib/contact-colum
 import { isMissingNameColumn, ensureNameColumns } from '@/lib/name-columns'
 import { countBookedTestsBySource, type QuotaRow } from '@/lib/quota-count'
 import { getDateBlockNote } from '@/lib/blocked-dates'
+import { crossOriginRejection } from '@/lib/security/origin'
 
 // POST /api/admin/walkins, admin only. Patient is here in person.
 // No turnstile, login is enough. Walk-ins use the admin-configured
@@ -24,6 +25,9 @@ export async function POST(req: Request) {
   if ('error' in auth) {
     return NextResponse.json({ error: auth.error }, { status: auth.status })
   }
+
+  const originError = crossOriginRejection(req)
+  if (originError) return originError
 
   const ip = getClientIp(req)
   const rl = checkRateLimit(`walkin:${ip}`, 60, 60 * 1000)

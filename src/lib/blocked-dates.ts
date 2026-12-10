@@ -3,7 +3,8 @@
 // dates/holidays.ts — those are never stored here. Existing appointments on a
 // blocked date are left alone; only new ones are refused.
 // Server-only — do not import from client components.
-import { dbFirst, dbQuery, dbRun } from './db/mysql'
+import { dbFirst, dbQuery, dbRun, dbTransaction } from './db/mysql'
+import { insertAdminAudit } from './auth/admin-accounts'
 
 export const MAX_NOTE_LENGTH = 160
 
@@ -61,30 +62,75 @@ export async function getDateBlockNote(date: string): Promise<string | null> {
   return row ? row.note || '' : null
 }
 
-/** Blocks a date (re-blocking just replaces the note). Returns true if new. */
+/**
+ * Blocks a date. Re-blocking replaces the NOTE only: the original created_at /
+ * created_by are the record of who first closed the day and are never
+ * overwritten by a later edit. The change and its audit row commit together.
+ */
 export async function blockDate(
   date: string,
   note: string,
-  email: string
-): Promise<{ created: boolean }> {
+  email: string,
+  ipAddress = ''
+): Promise<{ created: boolean; previousNote: string | null }> {
   await ensureBlockedDatesTable()
-  const before = await dbFirst<{ blocked_date: string }>(
-    'SELECT blocked_date FROM blocked_dates WHERE blocked_date = ?',
-    [date]
+  return dbTransaction(
+    async (tx) => {
+      const before = await tx.first<{ note: string }>(
+        'SELECT note FROM blocked_dates WHERE blocked_date = ? FOR UPDATE',
+        [date]
+      )
+      await tx.run(
+        `INSERT INTO blocked_dates (blocked_date, note, created_at, created_by)
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE note = VALUES(note)`,
+        [date, note, new Date().toISOString(), email]
+      )
+      // Never patient data: the date and the operator's note only.
+      const details = before
+        ? `date=${date} previous_note=${(before.note || '').slice(0, 120)} note=${note.slice(0, 120)}`
+        : `date=${date} note=${note.slice(0, 120)}`
+      await insertAdminAudit(
+        tx,
+        email,
+        before ? 'blocked_date.note_updated' : 'blocked_date.created',
+        '',
+        details,
+        ipAddress
+      )
+      return { created: !before, previousNote: before ? before.note : null }
+    },
+    { readCommitted: true }
   )
-  await dbRun(
-    `INSERT INTO blocked_dates (blocked_date, note, created_at, created_by)
-     VALUES (?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE note = VALUES(note), created_at = VALUES(created_at), created_by = VALUES(created_by)`,
-    [date, note, new Date().toISOString(), email]
-  )
-  return { created: !before }
 }
 
-/** Removes a block. Returns how many rows were deleted. */
-export async function unblockDate(date: string): Promise<number> {
+/**
+ * Removes a block and records who removed it. Returns how many rows were
+ * deleted. A failed audit write rolls the delete back.
+ */
+export async function unblockDate(date: string, email = '', ipAddress = ''): Promise<number> {
   await ensureBlockedDatesTable()
-  return dbRun('DELETE FROM blocked_dates WHERE blocked_date = ?', [date])
+  return dbTransaction(
+    async (tx) => {
+      const before = await tx.first<{ note: string; created_by: string }>(
+        'SELECT note, created_by FROM blocked_dates WHERE blocked_date = ? FOR UPDATE',
+        [date]
+      )
+      const removed = await tx.run('DELETE FROM blocked_dates WHERE blocked_date = ?', [date])
+      if (removed > 0 && email) {
+        await insertAdminAudit(
+          tx,
+          email,
+          'blocked_date.removed',
+          '',
+          `date=${date} note=${(before?.note || '').slice(0, 120)} created_by=${before?.created_by || ''}`,
+          ipAddress
+        )
+      }
+      return removed
+    },
+    { readCommitted: true }
+  )
 }
 
 /** Appointments still on the books for that day (cancelled ones do not count). */

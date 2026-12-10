@@ -312,10 +312,15 @@ export async function countAdminAudit(): Promise<number> {
 
 /**
  * Required audit write. Deliberately has no catch: callers must run this inside
- * the same transaction as the account change so a failed audit rolls back the
- * change instead of silently leaving an unlogged privileged action.
+ * the same transaction as the change it describes, so a failed audit rolls the
+ * change back instead of silently leaving an unlogged privileged action.
+ *
+ * Exported for the other privileged writers (capacity, blocked dates,
+ * appointments). `targetEmail` is for admin-account events only; actions that
+ * concern another object put its identifier in `details` and pass '' here, so
+ * the 254-char account column is never abused. Never pass patient data.
  */
-async function insertAdminAudit(
+export async function insertAdminAudit(
   tx: DbTransaction,
   actorEmail: string,
   action: string,

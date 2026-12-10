@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 const nextConfig: NextConfig = {
+  turbopack: {
+    root: process.cwd(),
+  },
   // mysql2 loads auth plugins and optional deps with runtime require();
   // keep it out of the server bundle and let Node resolve it at runtime.
   serverExternalPackages: ["mysql2"],

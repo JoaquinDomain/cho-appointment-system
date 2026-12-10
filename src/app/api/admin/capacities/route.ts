@@ -20,6 +20,7 @@ import {
   setTestCapacityForDate,
   todayIso,
 } from '@/lib/test-capacities'
+import { crossOriginRejection } from '@/lib/security/origin'
 
 // Capacity changes must be visible to the next booking immediately.
 export const dynamic = 'force-dynamic'
@@ -88,6 +89,9 @@ export async function GET(req: Request) {
 export async function PATCH(req: Request) {
   const auth = await requireAdmin(req)
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
+
+  const originError = crossOriginRejection(req)
+  if (originError) return originError
   const limited = rateLimited(req)
   if (limited) return limited
 
@@ -187,10 +191,11 @@ export async function PATCH(req: Request) {
       }
     }
 
+    const ip = getClientIp(req)
     if (scope === 'date') {
-      await setTestCapacityForDate(label, capacity, walkinCapacity, auth.email, date)
+      await setTestCapacityForDate(label, capacity, walkinCapacity, auth.email, date, ip)
     } else {
-      await setTestCapacity(label, capacity, walkinCapacity, auth.email)
+      await setTestCapacity(label, capacity, walkinCapacity, auth.email, ip)
     }
 
     const snapshot = await getCapacitySnapshot(date)
@@ -231,6 +236,9 @@ export async function PATCH(req: Request) {
 export async function DELETE(req: Request) {
   const auth = await requireAdmin(req)
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
+
+  const originError = crossOriginRejection(req)
+  if (originError) return originError
   const limited = rateLimited(req)
   if (limited) return limited
 
@@ -271,7 +279,7 @@ export async function DELETE(req: Request) {
   const date = rawDate.trim()
 
   try {
-    const removed = await clearTestCapacityOverride(label, date)
+    const removed = await clearTestCapacityOverride(label, date, auth.email, getClientIp(req))
     const snapshot = await getCapacitySnapshot(date)
     return NextResponse.json(
       {

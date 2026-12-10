@@ -1302,6 +1302,382 @@ async function main() {
       `${(MIGRATION.match(/@cho_audit_id_type\b/g) || []).length} occurrence(s)`)
   }
 
+
+// ---------------------------------------------------------------- helpers for S47-S53
+async function enforcedState(conn) {
+  const [rows] = await conn.query(
+    `SELECT constraint_name AS n, enforced AS e FROM information_schema.table_constraints
+     WHERE table_schema = DATABASE() AND table_name = 'admin_users' AND constraint_type = 'CHECK'
+       AND constraint_name IN ('chk_admin_users_role','chk_admin_users_is_active','chk_admin_users_must_change_password')
+     ORDER BY constraint_name`)
+  return rows.map((r) => r.e).join(',')
+}
+
+async function checkClause(conn, name) {
+  const [rows] = await conn.query(
+    `SELECT cc.CHECK_CLAUSE AS c FROM information_schema.check_constraints cc
+     WHERE cc.constraint_schema = DATABASE() AND cc.constraint_name = ?`, [name])
+  return rows[0]?.c ?? ''
+}
+
+async function indexColumns(conn, table, name) {
+  const [rows] = await conn.query(
+    `SELECT column_name AS c, seq_in_index AS s FROM information_schema.statistics
+     WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?
+     ORDER BY seq_in_index`, [table, name])
+  return rows.map((r) => r.c).join('+')
+}
+
+async function schemaFingerprint(conn) {
+  const [[c]] = await conn.query(
+    `SELECT MD5(GROUP_CONCAT(CONCAT_WS('|', table_name, column_name, column_type, is_nullable, IFNULL(column_default,'~'), IFNULL(collation_name,'~')) ORDER BY table_name, column_name)) AS h
+     FROM information_schema.columns WHERE table_schema = DATABASE()`)
+  const [[i]] = await conn.query(
+    `SELECT MD5(GROUP_CONCAT(CONCAT_WS('|', table_name, index_name, seq_in_index, column_name, non_unique, IFNULL(sub_part,'~')) ORDER BY table_name, index_name, seq_in_index)) AS h
+     FROM information_schema.statistics WHERE table_schema = DATABASE()`)
+  const [[k]] = await conn.query(
+    `SELECT MD5(GROUP_CONCAT(CONCAT_WS('|', constraint_name, constraint_type, enforced) ORDER BY constraint_name)) AS h
+     FROM information_schema.table_constraints WHERE table_schema = DATABASE()`)
+  return `${c.h}/${i.h}/${k.h}`
+}
+
+async function runMigrationWithResult(conn) {
+  // For a multi-statement query mysql2 returns [perStatementResults, perStatementFields];
+  // a SELECT's entry in perStatementResults is its rows array.
+  const all = await conn.query(MIGRATION)
+  const sets = Array.isArray(all) ? all[0] : null
+  if (!Array.isArray(sets)) return null
+  // Scan back for the SELECT's rows entry: a row array whose first row carries 'result'.
+  for (let i = sets.length - 1; i >= 0; i--) {
+    const el = sets[i]
+    if (Array.isArray(el) && el[0] && typeof el[0] === 'object' && 'result' in el[0]) return el[0]
+  }
+  return null
+}
+
+async function expectAbortSql(conn, fragment, sql) {
+  try {
+    await conn.query(sql)
+    return { aborted: false, message: '' }
+  } catch (e) {
+    const message = short(e)
+    return { aborted: true, message, matched: message.includes(fragment) }
+  }
+}
+
+
+  // ---------------------------------------------------------------- S47
+  // A CHECK constraint that is correct but NOT ENFORCED must be repaired
+  // (ALTER CHECK ... ENFORCED), not accepted and not rebuilt.
+  await withDb('mig_s47', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await runMigration(conn)
+    const healthy = await enforcedState(conn)
+    await conn.query("ALTER TABLE admin_users ALTER CHECK chk_admin_users_role NOT ENFORCED")
+    await conn.query("ALTER TABLE admin_users ALTER CHECK chk_admin_users_is_active NOT ENFORCED")
+    await conn.query("ALTER TABLE admin_users ALTER CHECK chk_admin_users_must_change_password NOT ENFORCED")
+    const disabled = await enforcedState(conn)
+    const row = await runMigrationWithResult(conn)
+    const after = await enforcedState(conn)
+    check('S47', 'a NOT ENFORCED constraint is repaired on the next run',
+      healthy === 'YES,YES,YES' && disabled === 'NO,NO,NO' && after === 'YES,YES,YES',
+      `${healthy} -> ${disabled} -> ${after}`)
+    check('S47', 'the repairing run reports OK with all postconditions true',
+      row?.result === 'OK' && Number(row?.all_postconditions_ok) === 1,
+      `result=${row?.result} all_ok=${row?.all_postconditions_ok}`)
+    const repairedClause = await checkClause(conn, 'chk_admin_users_role')
+    check('S47', 'the repair keeps the same named constraints (no rebuild)',
+      repairedClause.replace(/\\/g, '').includes("'admin'") && !repairedClause.includes('admin_utf8mb4'),
+      repairedClause)
+  })
+
+  // ---------------------------------------------------------------- S48
+  // The clause is compared literal by literal. The old global REPLACE('_utf8mb4','')
+  // normaliser would have accepted 'admin_utf8mb4' as 'admin'; the parser must not.
+  await withDb('mig_s48', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await runMigration(conn)
+    await conn.query("ALTER TABLE admin_users DROP CHECK chk_admin_users_role")
+    await conn.query("ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_role CHECK (role IN ('admin_utf8mb4','superadmin'))")
+    const nearMiss = await checkClause(conn, 'chk_admin_users_role')
+    const row = await runMigrationWithResult(conn)
+    const repaired = await checkClause(conn, 'chk_admin_users_role')
+    check('S48', 'a near-miss literal is not accepted as the canonical clause',
+      !repaired.includes('admin_utf8mb4') && repaired.replace(/\\/g, '').includes("'admin'"),
+      `${nearMiss} -> ${repaired}`)
+    check('S48', 'the run that rebuilds it still reports OK', row?.result === 'OK', row?.result)
+  })
+
+  // ---------------------------------------------------------------- S49
+  // Stage 6 verifies column DEFINITIONS, not presence. A correctly named column
+  // with the wrong length must abort with its own assertion.
+  await withDb('mig_s49', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await runMigration(conn)
+    await conn.query("ALTER TABLE admin_users MODIFY role VARCHAR(8) NOT NULL DEFAULT 'admin'")
+    const role = await expectAbortSql(conn, 'admin_users_role_definition_incompatible__post', migrationStage('-- STAGE 6'))
+    check('S49', 'a too-short role column is rejected by stage 6', role.aborted && role.matched, role.message.slice(0, 120))
+
+    await conn.query('ALTER TABLE admin_users MODIFY role VARCHAR(16) NOT NULL DEFAULT \'\'')
+    const def = await expectAbortSql(conn, 'admin_users_role_definition_incompatible__post', migrationStage('-- STAGE 6'))
+    check('S49', 'a wrong role default is rejected by stage 6', def.aborted && def.matched, def.message.slice(0, 120))
+
+    await conn.query("ALTER TABLE admin_users MODIFY role VARCHAR(16) NOT NULL DEFAULT 'admin'")
+    await conn.query('ALTER TABLE admin_users MODIFY is_active TINYINT(1) NULL DEFAULT 1')
+    const nul = await expectAbortSql(conn, 'admin_users_is_active_definition_incompatible__post', migrationStage('-- STAGE 6'))
+    check('S49', 'a nullable is_active is rejected by stage 6', nul.aborted && nul.matched, nul.message.slice(0, 120))
+  })
+
+  // ---------------------------------------------------------------- S50
+  // Audit indexes: stage 4 repairs a composite index; stage 6 rejects one that
+  // is present when it runs, because it counts the unfiltered statistics rows.
+  await withDb('mig_s50', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await conn.query(`CREATE TABLE admin_audit_log (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      actor_email VARCHAR(254) NOT NULL,
+      action VARCHAR(32) NOT NULL,
+      target_email VARCHAR(254) NOT NULL DEFAULT '',
+      details VARCHAR(500) NOT NULL DEFAULT '',
+      ip_address VARCHAR(45) NOT NULL DEFAULT '',
+      created_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (id),
+      KEY idx_admin_audit_created (created_at, action),
+      KEY idx_admin_audit_target (target_email, action)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`)
+    await runMigration(conn)
+    const created = await indexColumns(conn, 'admin_audit_log', 'idx_admin_audit_created')
+    const target = await indexColumns(conn, 'admin_audit_log', 'idx_admin_audit_target')
+    check('S50', 'stage 4 rebuilds composite audit indexes as single-column',
+      created === 'created_at' && target === 'target_email', `${created} / ${target}`)
+
+    await conn.query('ALTER TABLE admin_audit_log DROP INDEX idx_admin_audit_created, ADD KEY idx_admin_audit_created (created_at, action)')
+    const createdBad = await expectAbortSql(conn, 'admin_audit_created_index_incomplete__rerun_migration', migrationStage('-- STAGE 6'))
+    check('S50', 'stage 6 rejects a composite created_at index', createdBad.aborted && createdBad.matched, createdBad.message.slice(0, 120))
+
+    await conn.query('ALTER TABLE admin_audit_log DROP INDEX idx_admin_audit_created, ADD KEY idx_admin_audit_created (created_at)')
+    await conn.query('ALTER TABLE admin_audit_log DROP INDEX idx_admin_audit_target, ADD KEY idx_admin_audit_target (target_email, action)')
+    const targetBad = await expectAbortSql(conn, 'admin_audit_target_index_incomplete__rerun_migration', migrationStage('-- STAGE 6'))
+    check('S50', 'stage 6 rejects a composite target_email index', targetBad.aborted && targetBad.matched, targetBad.message.slice(0, 120))
+  })
+
+  // ---------------------------------------------------------------- S51
+  // uq_admin_username must be a single-column unique index on username.
+  await withDb('mig_s51', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await conn.query('ALTER TABLE admin_users ADD COLUMN username VARCHAR(64) NULL')
+    await conn.query('ALTER TABLE admin_users ADD UNIQUE KEY uq_admin_username (username, email)')
+    await runMigration(conn)
+    const cols = await indexColumns(conn, 'admin_users', 'uq_admin_username')
+    check('S51', 'a composite unique index on username is rebuilt single-column', cols === 'username', cols)
+
+    await conn.query('ALTER TABLE admin_users DROP INDEX uq_admin_username, ADD UNIQUE KEY uq_admin_username (username, email)')
+    const bad = await expectAbortSql(conn, 'admin_users_username_unique_index_incomplete__post', migrationStage('-- STAGE 6'))
+    check('S51', 'stage 6 rejects a composite username unique index', bad.aborted && bad.matched, bad.message.slice(0, 120))
+  })
+
+  // ---------------------------------------------------------------- S52
+  // A failing run must never reach the result row, and the row itself must be
+  // derived from @cho_all_ok rather than printed unconditionally.
+  await withDb('mig_s52', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await conn.query("ALTER TABLE admin_users ADD COLUMN role VARCHAR(8) NOT NULL DEFAULT 'admin'")
+    let threw = false
+    let resultRow = null
+    try {
+      resultRow = await runMigrationWithResult(conn)
+    } catch {
+      threw = true
+    }
+    check('S52', 'a failing run aborts before the result row', threw && resultRow === null, `threw=${threw} row=${JSON.stringify(resultRow)}`)
+    check('S52', 'the result row is derived from @cho_all_ok (no unconditional OK)',
+      /IF\(@cho_all_ok = 1, 'OK', 'FAILED'\)/.test(MIGRATION) && !/SELECT\s+'OK' AS result/.test(MIGRATION))
+  })
+
+  // ---------------------------------------------------------------- S53
+  // Idempotency: a second run changes no column, index or constraint.
+  await withDb('mig_s53', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await runMigration(conn)
+    const first = await schemaFingerprint(conn)
+    const row = await runMigrationWithResult(conn)
+    const second = await schemaFingerprint(conn)
+    check('S53', 'a second run changes no schema object', first === second, `${first} vs ${second}`)
+    check('S53', 'the second run reports OK', row?.result === 'OK' && Number(row?.all_postconditions_ok) === 1, row?.result)
+  })
+
+
+  // ---------------------------------------------------------------- S54-S56
+  // Defect reproduction: the expected constraint carries a WRONG rule while a
+  // differently named constraint carries the canonical rule. Stage 5 must
+  // repair the named one (its count is scoped to that name), leave the
+  // alternate alone, and still report OK.
+  await withDb('mig_s54', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await conn.query("INSERT INTO admin_users (email, password_hash) VALUES ('one@cho.gov.ph','scrypt$one'),('two@cho.gov.ph','scrypt$two')")
+    await conn.query("ALTER TABLE admin_users ADD COLUMN role VARCHAR(16) NOT NULL DEFAULT 'admin'")
+    await conn.query("ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_role CHECK (role IN ('admin','superadmin','owner'))")
+    await conn.query("ALTER TABLE admin_users ADD CONSTRAINT chk_role_valid_alternate CHECK (role IN ('admin','superadmin'))")
+    const altBefore = await checkClause(conn, 'chk_role_valid_alternate')
+    const rowsBefore = await countRows(conn, 'SELECT COUNT(*) AS c FROM admin_users')
+    let row = null
+    let runError = ''
+    try {
+      row = await runMigrationWithResult(conn)
+    } catch (e) {
+      runError = short(e)
+    }
+    const named = await checkClause(conn, 'chk_admin_users_role')
+    const altAfter = await checkClause(conn, 'chk_role_valid_alternate')
+    const enforced = await enforcedState(conn)
+    check('S54', 'role: the wrongly defined NAMED constraint is repaired',
+      runError === '' && !named.includes('owner') && named.replace(/\\/g, '').includes("'admin'") && named.replace(/\\/g, '').includes("'superadmin'"), runError || named)
+    check('S54', 'role: the alternate canonical constraint is untouched',
+      altBefore === altAfter && altAfter.includes('superadmin'), altAfter)
+    check('S54', 'role: the repaired constraint is ENFORCED', enforced.startsWith('YES'), enforced)
+    check('S54', 'role: the run reports OK', row?.result === 'OK' && Number(row?.all_postconditions_ok) === 1, row?.result)
+    check('S54', 'role: administrator rows are intact',
+      (await countRows(conn, 'SELECT COUNT(*) AS c FROM admin_users')) === rowsBefore, `${rowsBefore}`)
+  })
+
+  await withDb('mig_s55', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await conn.query("ALTER TABLE admin_users ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1")
+    await conn.query("ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_is_active CHECK (is_active IN (0,1,2))")
+    await conn.query("ALTER TABLE admin_users ADD CONSTRAINT chk_active_valid_alternate CHECK (is_active IN (0,1))")
+    const altBefore = await checkClause(conn, 'chk_active_valid_alternate')
+    let row = null
+    let runError = ''
+    try {
+      row = await runMigrationWithResult(conn)
+    } catch (e) {
+      runError = short(e)
+    }
+    const named = await checkClause(conn, 'chk_admin_users_is_active')
+    const altAfter = await checkClause(conn, 'chk_active_valid_alternate')
+    check('S55', 'is_active: the wrongly defined NAMED constraint is repaired',
+      runError === '' && !named.replace(/\\/g, '').includes('0,1,2') && named.replace(/\\/g, '').includes('0,1'), runError || named)
+    check('S55', 'is_active: the alternate canonical constraint is untouched', altBefore === altAfter, altAfter)
+    check('S55', 'is_active: the repaired constraint is ENFORCED', (await enforcedState(conn)).split(',')[1] === 'YES')
+    check('S55', 'is_active: the run reports OK', row?.result === 'OK', row?.result)
+  })
+
+  await withDb('mig_s56', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await conn.query("ALTER TABLE admin_users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0")
+    await conn.query("ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_must_change_password CHECK (must_change_password IN (0,1,2))")
+    await conn.query("ALTER TABLE admin_users ADD CONSTRAINT chk_must_change_alternate CHECK (must_change_password IN (0,1))")
+    const altBefore = await checkClause(conn, 'chk_must_change_alternate')
+    let row = null
+    let runError = ''
+    try {
+      row = await runMigrationWithResult(conn)
+    } catch (e) {
+      runError = short(e)
+    }
+    const named = await checkClause(conn, 'chk_admin_users_must_change_password')
+    const altAfter = await checkClause(conn, 'chk_must_change_alternate')
+    check('S56', 'must_change_password: the wrongly defined NAMED constraint is repaired',
+      runError === '' && !named.replace(/\\/g, '').includes('0,1,2') && named.replace(/\\/g, '').includes('0,1'), runError || named)
+    check('S56', 'must_change_password: the alternate canonical constraint is untouched', altBefore === altAfter, altAfter)
+    check('S56', 'must_change_password: the repaired constraint is ENFORCED', (await enforcedState(conn)).split(',')[2] === 'YES')
+    check('S56', 'must_change_password: the run reports OK', row?.result === 'OK', row?.result)
+  })
+
+  // ---------------------------------------------------------------- S57
+  // Case B/D: a correct named constraint is not rebuilt, a missing one is
+  // created, and the second run changes nothing.
+  await withDb('mig_s57', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    const row1 = await runMigrationWithResult(conn)
+    const created = await enforcedState(conn)
+    const fp1 = await schemaFingerprint(conn)
+    const row2 = await runMigrationWithResult(conn)
+    const fp2 = await schemaFingerprint(conn)
+    check('S57', 'all three constraints are created on a fresh migration', created === 'YES,YES,YES', created)
+    check('S57', 'the first run reports OK', row1?.result === 'OK', row1?.result)
+    check('S57', 'a correct constraint is not rebuilt on rerun (no schema change)', fp1 === fp2, `${fp1} vs ${fp2}`)
+    check('S57', 'the rerun reports OK', row2?.result === 'OK', row2?.result)
+    check('S57', 'the DO 0 branch exists for the correct+enforced case',
+      /@cho_role_check_exists = 1 AND @cho_role_check_total = 1 AND @cho_role_check_enforced = 1\s+THEN 'DO 0'/.test(MIGRATION))
+  })
+
+  // ---------------------------------------------------------------- S58
+  // Case E: existing data that violates the canonical rule must stop the run
+  // before any DDL, naming the data problem, and must not rewrite the rows.
+  await withDb('mig_s58', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await conn.query("INSERT INTO admin_users (email, password_hash) VALUES ('ok@cho.gov.ph','h1'),('bad@cho.gov.ph','h2')")
+    await conn.query("ALTER TABLE admin_users ADD COLUMN role VARCHAR(16) NOT NULL DEFAULT 'admin'")
+    await conn.query("UPDATE admin_users SET role = 'owner' WHERE email = 'bad@cho.gov.ph'")
+    await conn.query("ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_role CHECK (role IN ('admin','superadmin','owner'))")
+    const fp = await schemaFingerprint(conn)
+    const bad = await expectAbortSql(conn, 'admin_users_role_invalid__fix_listed_rows_then_rerun', MIGRATION)
+    check('S58', 'invalid role data stops the run with the data assertion', bad.aborted && bad.matched, bad.message.slice(0, 120))
+    check('S58', 'no schema change happened before the abort', (await schemaFingerprint(conn)) === fp)
+    check('S58', 'the offending row is not rewritten',
+      (await countRows(conn, "SELECT COUNT(*) AS c FROM admin_users WHERE role = 'owner'")) === 1)
+  })
+
+  // ---------------------------------------------------------------- S59
+  // Case F: a non-CHECK constraint already using the expected name must abort
+  // safely and leave that object intact.
+  await withDb('mig_s59', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await conn.query('ALTER TABLE admin_users ADD CONSTRAINT chk_admin_users_role UNIQUE (email)')
+    const before = await countRows(conn, "SELECT COUNT(*) AS c FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND constraint_name = 'chk_admin_users_role'")
+    const bad = await expectAbortSql(conn, 'admin_users_check_constraint_name_taken__resolve_manually', MIGRATION)
+    const after = await countRows(conn, "SELECT COUNT(*) AS c FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND constraint_name = 'chk_admin_users_role'")
+    check('S59', 'a name taken by a non-CHECK constraint aborts with its own assertion', bad.aborted && bad.matched, bad.message.slice(0, 120))
+    check('S59', 'the conflicting constraint is left intact', before === 1 && after === 1, `${before}/${after}`)
+  })
+
+  // ---------------------------------------------------------------- S60
+  // SQL mode: the file must behave identically under strict ONLY_FULL_GROUP_BY
+  // and under a permissive empty sql_mode.
+  for (const [label, mode] of [
+    ['strict+ONLY_FULL_GROUP_BY', 'ONLY_FULL_GROUP_BY,STRICT_ALL_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'],
+    ['empty', ''],
+  ]) {
+    await withDb(`mig_s60_${mode ? 'strict' : 'loose'}`, async (conn) => {
+      await conn.query(`SET SESSION sql_mode = '${mode}'`)
+      await conn.query(LEGACY_ADMIN_USERS)
+      const row = await runMigrationWithResult(conn)
+      const [m] = await conn.query('SELECT @@SESSION.sql_mode AS m')
+      check('S60', `migration succeeds under sql_mode ${label}`, row?.result === 'OK' && Number(row?.all_postconditions_ok) === 1, `${m[0].m} -> ${row?.result}`)
+    })
+  }
+
+async function indexVisibility(conn, table, name) {
+  const [rows] = await conn.query(
+    `SELECT is_visible AS v FROM information_schema.statistics
+     WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? LIMIT 1`, [table, name])
+  return rows[0]?.v ?? ''
+}
+
+
+  // ---------------------------------------------------------------- S61
+  // An index that exists with the right name but is INVISIBLE (or descending,
+  // or non-BTREE) is a different object: it must be rebuilt, not accepted.
+  await withDb('mig_s61', async (conn) => {
+    await conn.query(LEGACY_ADMIN_USERS)
+    await conn.query('ALTER TABLE admin_users ADD COLUMN username VARCHAR(64) NULL')
+    await conn.query('ALTER TABLE admin_users ADD UNIQUE KEY uq_admin_username (username)')
+    await conn.query('ALTER TABLE admin_users ALTER INDEX uq_admin_username INVISIBLE')
+    const hiddenBefore = await indexVisibility(conn, 'admin_users', 'uq_admin_username')
+    await runMigration(conn)
+    const visibleAfter = await indexVisibility(conn, 'admin_users', 'uq_admin_username')
+    check('S61', 'an invisible unique username index is rebuilt visible',
+      hiddenBefore === 'NO' && visibleAfter === 'YES', `${hiddenBefore} -> ${visibleAfter}`)
+
+    await conn.query('ALTER TABLE admin_audit_log ALTER INDEX idx_admin_audit_created INVISIBLE')
+    const auditHidden = await indexVisibility(conn, 'admin_audit_log', 'idx_admin_audit_created')
+    await runMigration(conn)
+    const auditVisible = await indexVisibility(conn, 'admin_audit_log', 'idx_admin_audit_created')
+    check('S61', 'an invisible audit index is rebuilt visible',
+      auditHidden === 'NO' && auditVisible === 'YES', `${auditHidden} -> ${auditVisible}`)
+  })
+
   // ---------------------------------------------------------------- summary
   const pass = results.filter((r) => r.ok).length
   const fail = results.length - pass

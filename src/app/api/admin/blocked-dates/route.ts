@@ -10,6 +10,7 @@ import {
   listBlockedWithCounts,
   unblockDate,
 } from '@/lib/blocked-dates'
+import { crossOriginRejection } from '@/lib/security/origin'
 
 // blocked dates change rarely and gate bookings — do not cache
 export const dynamic = 'force-dynamic'
@@ -91,6 +92,9 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const auth = await requireAdmin(req)
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
+
+  const originError = crossOriginRejection(req)
+  if (originError) return originError
   const limited = rateLimited(req)
   if (limited) return limited
 
@@ -108,7 +112,7 @@ export async function POST(req: Request) {
   if (!note.ok) return NextResponse.json({ error: note.error }, { status: 400 })
 
   try {
-    const { created } = await blockDate(date.date, note.note, auth.email)
+    const { created } = await blockDate(date.date, note.note, auth.email, getClientIp(req))
     return NextResponse.json({
       ok: true,
       date: date.date,
@@ -125,6 +129,9 @@ export async function POST(req: Request) {
 export async function DELETE(req: Request) {
   const auth = await requireAdmin(req)
   if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
+
+  const originError = crossOriginRejection(req)
+  if (originError) return originError
   const limited = rateLimited(req)
   if (limited) return limited
 
@@ -140,7 +147,7 @@ export async function DELETE(req: Request) {
   if (!date.ok) return NextResponse.json({ error: date.error }, { status: 400 })
 
   try {
-    const removed = await unblockDate(date.date)
+    const removed = await unblockDate(date.date, auth.email, getClientIp(req))
     return NextResponse.json({ ok: true, date: date.date, removed })
   } catch (e) {
     console.error('Unblocking date failed:', e)

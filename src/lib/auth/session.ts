@@ -28,9 +28,15 @@ export async function createSession(email: string): Promise<string> {
   return token
 }
 
-/** Delete every session for one email (used when the password is reseeded). */
+/**
+ * Delete every session for one email.
+ *
+ * Errors propagate. A caller that reports "sessions revoked" (a password reset
+ * or a deactivation) must not claim success when the DELETE failed; callers
+ * that only need best effort must catch explicitly.
+ */
 export async function revokeSessionsForEmail(email: string): Promise<void> {
-  await dbRun('DELETE FROM admin_sessions WHERE email = ?', [email]).catch(() => 0)
+  await dbRun('DELETE FROM admin_sessions WHERE email = ?', [email])
 }
 
 export function getSessionToken(req: Request): string | null {
@@ -53,10 +59,12 @@ export function getSessionToken(req: Request): string | null {
 export async function getSessionEmail(req: Request): Promise<string | null> {
   const token = getSessionToken(req)
   if (!token) return null
+  // Deliberately not caught: a database outage has to surface as a 503 from
+  // requireAdmin, not masquerade as "you are not signed in" (401).
   const row = await dbFirst<{ email: string; expires_at: number | string; created_at: number | string }>(
     'SELECT email, expires_at, created_at FROM admin_sessions WHERE token_hash = ?',
     [hashToken(token)]
-  ).catch(() => null)
+  )
   if (!row) return null
   const now = nowSec()
   // BIGINT columns may come back as number or string depending on driver mode.
@@ -64,7 +72,10 @@ export async function getSessionEmail(req: Request): Promise<string | null> {
   const createdAt = Number(row.created_at) || 0
   const deadline = createdAt + SESSION_ABSOLUTE_MAX_AGE_SEC
   if (expiresAt <= now || now >= deadline) {
-    await dbRun('DELETE FROM admin_sessions WHERE token_hash = ?', [hashToken(token)]).catch(() => 0)
+    await dbRun('DELETE FROM admin_sessions WHERE token_hash = ?', [hashToken(token)]).catch((e) => {
+      console.error('Failed to delete an expired admin session:', e)
+      return 0
+    })
     return null
   }
   if (expiresAt - now < REFRESH_THRESHOLD_SEC) {
@@ -72,35 +83,40 @@ export async function getSessionEmail(req: Request): Promise<string | null> {
     await dbRun('UPDATE admin_sessions SET expires_at = ? WHERE token_hash = ?', [
       nextExpiry,
       hashToken(token),
-    ]).catch(() => 0)
+    ]).catch((e) => {
+      console.error('Failed to refresh an admin session:', e)
+      return 0
+    })
   }
   return row.email
 }
 
 /**
  * Cheap session check for the proxy: validates the token against MySQL with
- * no side effects (no sliding refresh). Fails closed on errors.
+ * no side effects (no sliding refresh).
+ *
+ * A database failure is RETHROWN, not turned into "no session": the proxy has
+ * to answer 503 for an outage instead of telling an admin they are signed out.
  */
 export async function hasValidSession(req: Request): Promise<boolean> {
   const token = getSessionToken(req)
   if (!token) return false
   const now = nowSec()
-  try {
-    const row = await dbFirst<{ email: string }>(
-      'SELECT email FROM admin_sessions WHERE token_hash = ? AND expires_at > ? AND created_at > ?',
-      [hashToken(token), now, now - SESSION_ABSOLUTE_MAX_AGE_SEC]
-    )
-    return Boolean(row)
-  } catch (e) {
-    console.error('Proxy session check failed:', e)
-    return false
-  }
+  const row = await dbFirst<{ email: string }>(
+    'SELECT email FROM admin_sessions WHERE token_hash = ? AND expires_at > ? AND created_at > ?',
+    [hashToken(token), now, now - SESSION_ABSOLUTE_MAX_AGE_SEC]
+  )
+  return Boolean(row)
 }
 
+/**
+ * Deletes the current session row. Throws when the delete fails: reporting a
+ * clean sign-out while the row survives would leave a live token behind.
+ */
 export async function destroySession(req: Request): Promise<void> {
   const token = getSessionToken(req)
   if (!token) return
-  await dbRun('DELETE FROM admin_sessions WHERE token_hash = ?', [hashToken(token)]).catch(() => 0)
+  await dbRun('DELETE FROM admin_sessions WHERE token_hash = ?', [hashToken(token)])
 }
 
 // Secure when running in production, and also whenever the request itself
@@ -146,7 +162,12 @@ export async function requireAdmin(
     await ensureAdminTables()
     const user = await getAdminUser(email)
     if (!user || !user.isActive) {
-      await revokeSessionsForEmail(email)
+      // The account is inactive, so this 401 stands whether or not the delete
+      // lands. Log a failure instead of turning it into a 5xx, and never let
+      // this path authorise anyone.
+      await revokeSessionsForEmail(email).catch((e) => {
+        console.error('Failed to revoke sessions for an inactive admin:', e)
+      })
       return { error: 'Unauthorized. Admin access required.', status: 401 }
     }
     if (user.mustChangePassword && !options.allowPasswordChangeRequired) {

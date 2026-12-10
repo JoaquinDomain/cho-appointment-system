@@ -99,6 +99,9 @@ function cookieOf(res) {
 let server = null
 let db = null
 let conn = null
+// Second connection used by the concurrency section to hold a lock while a
+// request waits for it. Created lazily, closed in the finally block.
+let conn2 = null
 
 async function main() {
   try {
@@ -2052,6 +2055,620 @@ async function main() {
     [hashToken(second.token)]
   )
   add('logout deleted the session row from MySQL', Number(sessions[0].c) === 0, `rows=${sessions[0].c}`)
+
+  // ---------- 13. locked state machine, shared capacity locks, audit, origin ----------
+  //
+  // Determinism: every race below is driven by an explicit row lock held on a
+  // second connection, and the test waits for the request to appear in
+  // innodb_trx as LOCK WAIT before it changes anything. No sleeps, no
+  // Promise.all() roulette.
+
+  // Section 12 expired the original session and logged the other one out, so
+  // this section signs in again with the same account.
+  const login13 = await fetch(`${BASE}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.61', 'X-Forwarded-Proto': 'https' },
+    body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+  })
+  const cookie13 = cookieOf(login13)
+  add('section 13: fresh admin login for the concurrency checks', Boolean(cookie13.token), `status=${login13.status}`)
+  const auth13 = { Cookie: `cho_admin_session=${cookie13.token}`, 'X-Forwarded-For': '198.51.100.61' }
+
+  // The helper from section 9b carries the now-expired session, so this
+  // section keeps its own.
+  const patchCapacity13 = async (body) => {
+    const r = await fetch(`${BASE}/api/admin/capacities`, {
+      method: 'PATCH',
+      headers: { ...auth13, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return { status: r.status, json: await r.json().catch(() => ({})) }
+  }
+
+  conn2 = await mysql.createConnection({
+    host: '127.0.0.1',
+    port: db.port,
+    user: db.username,
+    password: '',
+    database: db.dbName,
+    dateStrings: true,
+  })
+
+  // Two independent signals that a request is blocked on our lock:
+  //   1. the row is really locked right now (FOR UPDATE NOWAIT must raise 3572);
+  //   2. the request promise has not settled after a margin far larger than a
+  //      warm request takes, so the only thing it can be doing is waiting.
+  // The second is a bounded observation window, not an arbitrary sleep: the
+  // same route answers in single-digit milliseconds when the lock is free.
+  const lockIsHeld = async (sql, params) => {
+    try {
+      await conn.execute(`${sql} FOR UPDATE NOWAIT`, params)
+      return false
+    } catch (e) {
+      // MySQL 8 raises ER_LOCK_NOWAIT (errno 3572) when another transaction
+      // holds the row. mysql2 reports the number in `errno`, not the message.
+      const message = String(e && e.message ? e.message : e)
+      return (
+        (e && e.errno === 3572) ||
+        (e && e.code === 'ER_LOCK_NOWAIT') ||
+        /NOWAIT|could not be acquired immediately/i.test(message)
+      )
+    }
+  }
+  const stillPending = async (promise, ms = 1500) => {
+    const PENDING = Symbol('pending')
+    const raced = await Promise.race([
+      promise.then(() => 'settled', () => 'settled'),
+      new Promise((resolve) => setTimeout(() => resolve(PENDING), ms)),
+    ])
+    return raced === PENDING
+  }
+
+  const patchStatus = (id, status, extraHeaders = {}) =>
+    fetch(`${BASE}/api/appointments/${id}`, {
+      method: 'PATCH',
+      headers: { ...auth13, 'Content-Type': 'application/json', ...extraHeaders },
+      body: JSON.stringify({ status }),
+    }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => ({})) }))
+
+  // ---- 13a. origin protection on state-changing routes ----
+  const originDate = openDayAfter(168)
+  const originId = await insertAppointment(originDate, ['CBC'], 'pending')
+  const appOrigin = new URL(BASE).origin
+
+  let originRes = await patchStatus(originId, 'pending', { Origin: appOrigin })
+  add(
+    'origin: same-origin state-changing request is accepted',
+    originRes.status === 200,
+    `origin=${appOrigin} status=${originRes.status}`
+  )
+
+  originRes = await patchStatus(originId, 'pending', { Origin: 'https://evil.example' })
+  add(
+    'origin: cross-origin request -> 403',
+    originRes.status === 403,
+    `status=${originRes.status} error=${originRes.json.error || ''}`
+  )
+
+  originRes = await patchStatus(originId, 'pending', { Origin: 'not a url' })
+  add('origin: malformed Origin -> 403', originRes.status === 403, `status=${originRes.status}`)
+
+  originRes = await patchStatus(originId, 'pending', { Origin: `https://127.0.0.1:${PORT}` })
+  add(
+    'origin: scheme mismatch (https where the request is http) -> 403',
+    originRes.status === 403,
+    `status=${originRes.status} error=${originRes.json.error || ''}`
+  )
+
+  originRes = await patchStatus(originId, 'pending', { Origin: 'http://127.0.0.1:9' })
+  add('origin: port mismatch -> 403', originRes.status === 403, `status=${originRes.status}`)
+
+  originRes = await patchStatus(originId, 'pending')
+  add(
+    'origin: no Origin/Referer header (server-to-server, tests) stays allowed',
+    originRes.status === 200,
+    `status=${originRes.status}`
+  )
+
+  // The same policy guards blocked dates, capacities, walk-ins and delete.
+  let blockedOrigin = await fetch(`${BASE}/api/admin/blocked-dates`, {
+    method: 'POST',
+    headers: { ...auth13, 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: JSON.stringify({ date: originDate, note: 'x' }),
+  })
+  add('origin: blocked-date POST from another origin -> 403', blockedOrigin.status === 403, `status=${blockedOrigin.status}`)
+
+  blockedOrigin = await fetch(`${BASE}/api/admin/capacities`, {
+    method: 'DELETE',
+    headers: { ...auth13, 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: JSON.stringify({ test_label: 'CBC', date: originDate }),
+  })
+  add('origin: capacity DELETE from another origin -> 403', blockedOrigin.status === 403, `status=${blockedOrigin.status}`)
+
+  const deleteOrigin = await fetch(`${BASE}/api/appointments/${originId}`, {
+    method: 'DELETE',
+    headers: { ...auth13, Origin: 'https://evil.example' },
+  })
+  add('origin: appointment DELETE from another origin -> 403', deleteOrigin.status === 403, `status=${deleteOrigin.status}`)
+
+  // ---- 13a2. a database outage is not an authentication failure ----
+  await conn.query('RENAME TABLE admin_sessions TO admin_sessions_e2e_bak')
+  let outageMe
+  let outageLogout
+  try {
+    outageMe = await fetch(`${BASE}/api/admin/me`, { headers: { ...auth13 } })
+    outageLogout = await fetch(`${BASE}/api/admin/logout`, { method: 'POST', headers: { ...auth13 } })
+  } finally {
+    await conn.query('RENAME TABLE admin_sessions_e2e_bak TO admin_sessions')
+  }
+  add(
+    'session: an unreachable session table answers 503, not 401',
+    outageMe.status === 503,
+    `status=${outageMe.status}`
+  )
+  add(
+    'session: a logout whose delete fails answers 503 instead of claiming success',
+    outageLogout.status === 503,
+    `status=${outageLogout.status}`
+  )
+  const [sessionsBack] = await conn.execute(
+    'SELECT COUNT(*) AS c FROM admin_sessions WHERE token_hash IS NOT NULL'
+  )
+  add('session: the session rows survive the outage test', Number(sessionsBack[0].c) >= 1, `rows=${sessionsBack[0].c}`)
+
+  // ---- 13b. audit coverage ----
+  const auditDate2 = openDayAfter(182)
+  const auditBlock = (note, headers = {}) =>
+    fetch(`${BASE}/api/admin/blocked-dates`, {
+      method: 'POST',
+      headers: { ...auth13, 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ date: auditDate2, note }),
+    })
+
+  let auditResp = await auditBlock('first note')
+  add('audit: blocking a date succeeds', auditResp.status === 200, `status=${auditResp.status}`)
+  const [firstAttribution] = await conn.execute(
+    'SELECT created_at, created_by FROM blocked_dates WHERE blocked_date = ?',
+    [auditDate2]
+  )
+  auditResp = await auditBlock('second note')
+  const [secondAttribution] = await conn.execute(
+    'SELECT created_at, created_by FROM blocked_dates WHERE blocked_date = ?',
+    [auditDate2]
+  )
+  add(
+    'audit: re-blocking changes the note but preserves created_at/created_by',
+    auditResp.status === 200 &&
+      firstAttribution[0] &&
+      secondAttribution[0] &&
+      firstAttribution[0].created_at === secondAttribution[0].created_at &&
+      firstAttribution[0].created_by === secondAttribution[0].created_by,
+    `created_at=${firstAttribution[0]?.created_at}->${secondAttribution[0]?.created_at} by=${secondAttribution[0]?.created_by}`
+  )
+
+  const [blockEvents] = await conn.execute(
+    "SELECT action, actor_email, details FROM admin_audit_log WHERE action LIKE 'blocked_date.%' ORDER BY id"
+  )
+  add(
+    'audit: block create + note update are recorded with the actor',
+    blockEvents.some((r) => r.action === 'blocked_date.created') &&
+      blockEvents.some((r) => r.action === 'blocked_date.note_updated') &&
+      blockEvents.every((r) => r.actor_email === adminEmail.toLowerCase()),
+    `events=${blockEvents.map((r) => r.action).join(',')}`
+  )
+
+  auditResp = await fetch(`${BASE}/api/admin/blocked-dates`, {
+    method: 'DELETE',
+    headers: { ...auth13, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ date: auditDate2 }),
+  })
+  const [removeEvents] = await conn.execute(
+    "SELECT details FROM admin_audit_log WHERE action = 'blocked_date.removed' ORDER BY id DESC LIMIT 1"
+  )
+  add(
+    'audit: unblocking records who removed the date and the note it carried',
+    auditResp.status === 200 && removeEvents.length === 1 && /date=/.test(removeEvents[0].details),
+    `status=${auditResp.status} details=${removeEvents[0]?.details || ''}`
+  )
+
+  // capacity changes
+  const auditCapDate = openDayAfter(196)
+  let capSetupRes = await patchCapacity13({ test_label: 'CBC', max_online_capacity: 4, max_walkin_capacity: 2, date: auditCapDate })
+  add('audit: per-date capacity setup accepted', capSetupRes.status === 200, `status=${capSetupRes.status}`)
+  capSetupRes = await patchCapacity13({ test_label: 'CBC', max_online_capacity: 5, max_walkin_capacity: 2 })
+  add('audit: default capacity setup accepted', capSetupRes.status === 200, `status=${capSetupRes.status}`)
+  const [capEvents] = await conn.execute(
+    "SELECT action, details FROM admin_audit_log WHERE action LIKE 'capacity.%' ORDER BY id"
+  )
+  add(
+    'audit: per-date and default capacity changes are recorded with their values',
+    capEvents.some((r) => r.action === 'capacity.date_updated' && /test=CBC/.test(r.details) && /online=4/.test(r.details)) &&
+      capEvents.some((r) => r.action === 'capacity.default_updated' && /online=5/.test(r.details)),
+    `events=${capEvents.map((r) => r.action).join(',')}`
+  )
+
+  await fetch(`${BASE}/api/admin/capacities?test=CBC&date=${auditCapDate}`, {
+    method: 'DELETE',
+    headers: { ...auth13 },
+  })
+  const [clearEvents] = await conn.execute(
+    "SELECT details FROM admin_audit_log WHERE action = 'capacity.date_cleared' ORDER BY id DESC LIMIT 1"
+  )
+  add(
+    'audit: removing an override records the values it carried',
+    clearEvents.length === 1 && /previous_online=4/.test(clearEvents[0].details),
+    `details=${clearEvents[0]?.details || ''}`
+  )
+
+  // appointment status + delete
+  const auditApptDate = openDayAfter(210)
+  const auditApptId = await insertAppointment(auditApptDate, ['CBC'], 'pending')
+  await patchStatus(auditApptId, 'confirmed')
+  const [statusEvents] = await conn.execute(
+    "SELECT details FROM admin_audit_log WHERE action = 'appointment.status_changed' ORDER BY id DESC LIMIT 1"
+  )
+  add(
+    'audit: an appointment status change is recorded by id, from and to',
+    statusEvents.length === 1 &&
+      statusEvents[0].details.includes(auditApptId) &&
+      /from=pending/.test(statusEvents[0].details) &&
+      /to=confirmed/.test(statusEvents[0].details),
+    `details=${statusEvents[0]?.details || ''}`
+  )
+
+  await fetch(`${BASE}/api/appointments/${auditApptId}`, { method: 'DELETE', headers: { ...auth13 } })
+  const [deleteEvents] = await conn.execute(
+    "SELECT details FROM admin_audit_log WHERE action = 'appointment.deleted' ORDER BY id DESC LIMIT 1"
+  )
+  add(
+    'audit: appointment deletion is recorded without patient details',
+    deleteEvents.length === 1 &&
+      deleteEvents[0].details.includes(auditApptId) &&
+      !/Dela Cruz|0917|1990-05-12/.test(deleteEvents[0].details),
+    `details=${deleteEvents[0]?.details || ''}`
+  )
+
+  // A required audit write that fails must roll the change back.
+  const auditFailDate = openDayAfter(224)
+  await conn.query(
+    "CREATE TRIGGER e2e_audit_fail BEFORE INSERT ON admin_audit_log FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'audit forced failure'"
+  )
+  let failResp
+  try {
+    failResp = await fetch(`${BASE}/api/admin/blocked-dates`, {
+      method: 'POST',
+      headers: { ...auth13, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: auditFailDate, note: 'cannot be audited' }),
+    })
+  } finally {
+    await conn.query('DROP TRIGGER e2e_audit_fail')
+  }
+  const [unlogged] = await conn.execute('SELECT COUNT(*) AS c FROM blocked_dates WHERE blocked_date = ?', [
+    auditFailDate,
+  ])
+  add(
+    'audit: a failed audit write rejects the change and leaves nothing behind',
+    failResp.status >= 500 && Number(unlogged[0].c) === 0,
+    `status=${failResp.status} rows=${unlogged[0].c}`
+  )
+
+  // ---- 13c. a restore that waited on capacity locks re-checks its snapshot ----
+  const staleDate = openDayAfter(238)
+  const movedDate = openDayAfter(252)
+  await patchCapacity13({ test_label: 'CBC', max_online_capacity: 3, max_walkin_capacity: 0, date: staleDate })
+  await patchCapacity13({ test_label: 'CBC', max_online_capacity: 3, max_walkin_capacity: 0, date: movedDate })
+  const staleId = await insertAppointment(staleDate, ['CBC'], 'cancelled')
+
+  await conn2.beginTransaction()
+  await conn2.execute("SELECT test_label FROM test_capacities WHERE test_label = 'CBC' FOR UPDATE")
+  const capLockHeld = await lockIsHeld('SELECT test_label FROM test_capacities WHERE test_label = ?', ['CBC'])
+  const restorePromise = patchStatus(staleId, 'confirmed')
+  const restoreWaiting = await stillPending(restorePromise)
+  add(
+    'restore: the request waits for the shared capacity lock before reading the row',
+    capLockHeld && restoreWaiting,
+    `lock_held=${capLockHeld} still_pending=${restoreWaiting}`
+  )
+  // While it waits: another request moves the appointment to a different date.
+  await conn.execute('UPDATE appointments SET appointment_date = ? WHERE id = ?', [movedDate, staleId])
+  await conn2.commit()
+  const restoreOutcome = await restorePromise
+  add(
+    'restore: a stale restoration is refused with 409 instead of reviving the moved row',
+    restoreOutcome.status === 409,
+    `status=${restoreOutcome.status} error=${restoreOutcome.json.error || ''}`
+  )
+  const [staleRow] = await conn.execute(
+    'SELECT status, appointment_date FROM appointments WHERE id = ?',
+    [staleId]
+  )
+  add(
+    'restore: the moved appointment stays cancelled on its new date',
+    staleRow[0]?.status === 'cancelled' && staleRow[0]?.appointment_date === movedDate,
+    `status=${staleRow[0]?.status} date=${staleRow[0]?.appointment_date}`
+  )
+  const [staleCounts] = await conn.execute(
+    "SELECT appointment_date, COUNT(*) AS c FROM appointments WHERE appointment_date IN (?, ?) AND status <> 'cancelled' GROUP BY appointment_date",
+    [staleDate, movedDate]
+  )
+  add(
+    'restore: no slot is consumed by the refused restore',
+    staleCounts.length === 0,
+    `counted=${JSON.stringify(staleCounts)}`
+  )
+
+  // ---- 13d. a transition decided outside a lock cannot bypass the state machine ----
+  const bypassDate = openDayAfter(266)
+  const bypassId = await insertAppointment(bypassDate, ['CBC'], 'confirmed')
+
+  await conn2.beginTransaction()
+  // The competing writer takes the row to 'completed' and holds the lock, so the
+  // request below reads 'confirmed' from its snapshot and blocks on the update.
+  await conn2.execute("UPDATE appointments SET status = 'completed' WHERE id = ?", [bypassId])
+  const apptLockHeld = await lockIsHeld('SELECT id FROM appointments WHERE id = ?', [bypassId])
+  const bypassPromise = patchStatus(bypassId, 'pending')
+  const bypassWaiting = await stillPending(bypassPromise)
+  add(
+    'transition: the status request waits for the appointment row lock',
+    apptLockHeld && bypassWaiting,
+    `lock_held=${apptLockHeld} still_pending=${bypassWaiting}`
+  )
+  await conn2.commit()
+  const bypassOutcome = await bypassPromise
+  add(
+    "transition: confirmed->pending is refused once the row is actually completed",
+    bypassOutcome.status === 409,
+    `status=${bypassOutcome.status} error=${bypassOutcome.json.error || ''}`
+  )
+  const [bypassRow] = await conn.execute('SELECT status FROM appointments WHERE id = ?', [bypassId])
+  add(
+    'transition: the appointment keeps the winner\'s status, never the invalid one',
+    bypassRow[0]?.status === 'completed',
+    `status=${bypassRow[0]?.status}`
+  )
+
+  // ---- 13e. override deletion serialises on the shared default-capacity row ----
+  const clearDate = openDayAfter(280)
+  const clearSetup = await patchCapacity13({ test_label: 'CBC', max_online_capacity: 7, max_walkin_capacity: 0, date: clearDate })
+  const [clearSetupRows] = await conn.execute(
+    'SELECT max_online_capacity FROM test_capacity_overrides WHERE test_label = ? AND appointment_date = ?',
+    ['CBC', clearDate]
+  )
+  add(
+    'override delete: setup wrote a per-date override to clear',
+    clearSetup.status === 200 && clearSetupRows.length === 1 && Number(clearSetupRows[0].max_online_capacity) === 7,
+    `patch=${clearSetup.status} date=${clearDate} rows=${clearSetupRows.length}`
+  )
+  await conn2.beginTransaction()
+  await conn2.execute("SELECT test_label FROM test_capacities WHERE test_label = 'CBC' FOR UPDATE")
+  const clearCapHeld = await lockIsHeld('SELECT test_label FROM test_capacities WHERE test_label = ?', ['CBC'])
+  const clearPromise = fetch(`${BASE}/api/admin/capacities?test=CBC&date=${clearDate}`, {
+    method: 'DELETE',
+    headers: { ...auth13 },
+  }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => ({})) }))
+  const clearWaiting = await stillPending(clearPromise)
+  const [overrideWhileWaiting] = await conn.execute(
+    'SELECT COUNT(*) AS c FROM test_capacity_overrides WHERE test_label = ? AND appointment_date = ?',
+    ['CBC', clearDate]
+  )
+  add(
+    'override delete: waits on the default-capacity lock instead of deleting immediately',
+    clearCapHeld && clearWaiting && Number(overrideWhileWaiting[0].c) === 1,
+    `lock_held=${clearCapHeld} still_pending=${clearWaiting} override_rows=${overrideWhileWaiting[0].c}`
+  )
+  await conn2.commit()
+  const clearOutcome = await clearPromise
+  const [overrideAfter] = await conn.execute(
+    'SELECT COUNT(*) AS c FROM test_capacity_overrides WHERE test_label = ? AND appointment_date = ?',
+    ['CBC', clearDate]
+  )
+  add(
+    'override delete: removes the row once the lock is free',
+    clearOutcome.status === 200 && Number(overrideAfter[0].c) === 0,
+    `status=${clearOutcome.status} rows=${overrideAfter[0].c}`
+  )
+
+
+  // ---- 13f. a restore refuses stored test data it cannot validate ----
+  // selected_tests is TEXT, so the database accepts values the booking form
+  // could never write. Restoring one of those must not lock an empty set of
+  // capacity rows and revive the appointment for free.
+  const insertRawTestsAppointment = async (date, rawTests, status) => {
+    const rawId = randomUUID()
+    await conn.execute(
+      `INSERT INTO appointments
+        (id, patient_name, last_name, first_name, middle_name, birthdate, age, contact_number,
+         consultation_facility, yakap_registered, yakap_facility, selected_tests, appointment_date,
+         status, source, created_at)
+       VALUES (?, 'Raw, Seed', 'Raw', 'Seed', '', '1990-05-12', 36, '09171234567', ?, 0, NULL, ?, ?, ?, 'online', ?)`,
+      [rawId, FACILITY, rawTests, date, status, new Date().toISOString()]
+    )
+    return rawId
+  }
+
+  const auditRestoredCount = async (appointmentId) => {
+    const [rows] = await conn.execute(
+      "SELECT COUNT(*) AS c FROM admin_audit_log WHERE action = 'appointment.restored' AND details LIKE ?",
+      [`%id=${appointmentId}%`]
+    )
+    return Number(rows[0].c)
+  }
+
+  const badStoredTests = [
+    { name: 'malformed JSON', raw: '{invalid' },
+    { name: 'empty array', raw: '[]' },
+    { name: 'unknown label', raw: '["UNKNOWN TEST"]' },
+    { name: 'non-string entry', raw: '[123]' },
+    { name: 'duplicate labels', raw: '["CBC","CBC"]' },
+  ]
+
+  let badIndex = 0
+  for (const bad of badStoredTests) {
+    const badDate = openDayAfter(294 + badIndex * 14)
+    badIndex += 1
+    await patchCapacity13({ test_label: 'CBC', max_online_capacity: 3, max_walkin_capacity: 0, date: badDate })
+    const badId = await insertRawTestsAppointment(badDate, bad.raw, 'cancelled')
+    const badRes = await patchStatus(badId, 'confirmed')
+    const [badRow] = await conn.execute('SELECT status FROM appointments WHERE id = ?', [badId])
+    const [badCounted] = await conn.execute(
+      "SELECT COUNT(*) AS c FROM appointments WHERE appointment_date = ? AND status <> 'cancelled'",
+      [badDate]
+    )
+    const badAudits = await auditRestoredCount(badId)
+    add(
+      `restore: ${bad.name} in selected_tests -> 409 with no state change`,
+      badRes.status === 409 &&
+        badRow[0]?.status === 'cancelled' &&
+        Number(badCounted[0].c) === 0 &&
+        badAudits === 0,
+      `status=${badRes.status} row=${badRow[0]?.status} counted=${badCounted[0].c} audits=${badAudits}`
+    )
+  }
+
+  // The same path still restores a canonical list.
+  const goodDate = openDayAfter(294 + 6 * 14)
+  await patchCapacity13({ test_label: 'CBC', max_online_capacity: 3, max_walkin_capacity: 0, date: goodDate })
+  const goodId = await insertRawTestsAppointment(goodDate, '["CBC"]', 'cancelled')
+  const goodRes = await patchStatus(goodId, 'confirmed')
+  const [goodRow] = await conn.execute('SELECT status FROM appointments WHERE id = ?', [goodId])
+  const [goodCounted] = await conn.execute(
+    "SELECT COUNT(*) AS c FROM appointments WHERE appointment_date = ? AND status <> 'cancelled'",
+    [goodDate]
+  )
+  const goodAudits = await auditRestoredCount(goodId)
+  add(
+    'restore: a canonical stored test list still restores and consumes exactly one slot',
+    goodRes.status === 200 &&
+      goodRow[0]?.status === 'confirmed' &&
+      Number(goodCounted[0].c) === 1 &&
+      goodAudits === 1,
+    `status=${goodRes.status} row=${goodRow[0]?.status} counted=${goodCounted[0].c} audits=${goodAudits}`
+  )
+
+
+  // ---- 13g. every successful appointment edit is audited ----
+  const editAppointment13 = async (appointmentId, body) => {
+    const r = await fetch(`${BASE}/api/appointments/${appointmentId}`, {
+      method: 'PUT',
+      headers: { ...auth13, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return { status: r.status, json: await r.json().catch(() => ({})) }
+  }
+  const latestEditAudit = async (appointmentId) => {
+    const [rows] = await conn.execute(
+      "SELECT details, ip_address, actor_email FROM admin_audit_log WHERE action = 'appointment.updated' AND details LIKE ? ORDER BY id DESC LIMIT 1",
+      [`%id=${appointmentId}%`]
+    )
+    return rows[0] ?? null
+  }
+
+  // (a) patient-information-only edit
+  const editAuditDate = openDayAfter(172)
+  await patchCapacity13({ test_label: 'CBC', max_online_capacity: 5, max_walkin_capacity: 0, date: editAuditDate })
+  const editPatientId = await insertAppointment(editAuditDate, ['CBC'], 'pending')
+  const patientEdit = await editAppointment13(
+    editPatientId,
+    booking({
+      last_name: 'Santos',
+      first_name: 'Maria',
+      middle_name: 'L',
+      birthdate: '1988-02-03',
+      contact_number: '09990001111',
+      yakap_registered: true,
+      yakap_facility: FACILITY,
+      selected_tests: ['CBC'],
+      appointment_date: editAuditDate,
+    })
+  )
+  const patientAudit = await latestEditAudit(editPatientId)
+  add(
+    'audit: a patient-information-only edit is recorded as appointment.updated',
+    patientEdit.status === 200 && Boolean(patientAudit) && /fields=patient\b/.test(patientAudit.details),
+    `status=${patientEdit.status} details=${patientAudit?.details || ''}`
+  )
+  add(
+    'audit: the edit event carries the actor and the request IP',
+    patientAudit?.actor_email === adminEmail.toLowerCase() && Boolean(patientAudit?.ip_address),
+    `actor=${patientAudit?.actor_email} ip=${patientAudit?.ip_address}`
+  )
+  add(
+    'audit: edit details never carry patient-identifying data',
+    Boolean(patientAudit) &&
+      !/Santos|Maria/.test(patientAudit.details) &&
+      !/1988-02-03/.test(patientAudit.details) &&
+      !/09990001111/.test(patientAudit.details) &&
+      !/yakap/i.test(patientAudit.details),
+    `details=${patientAudit?.details || ''}`
+  )
+
+  // (b) date change
+  const moveToDate = openDayAfter(176)
+  await patchCapacity13({ test_label: 'CBC', max_online_capacity: 5, max_walkin_capacity: 0, date: moveToDate })
+  const movedEdit = await editAppointment13(
+    editPatientId,
+    booking({
+      last_name: 'Santos',
+      first_name: 'Maria',
+      middle_name: 'L',
+      birthdate: '1988-02-03',
+      contact_number: '09990001111',
+      yakap_registered: true,
+      yakap_facility: FACILITY,
+      selected_tests: ['CBC'],
+      appointment_date: moveToDate,
+    })
+  )
+  const movedAudit = await latestEditAudit(editPatientId)
+  const [movedRow] = await conn.execute(
+    'SELECT appointment_date FROM appointments WHERE id = ?',
+    [editPatientId]
+  )
+  add(
+    'audit: a date change is recorded with both dates and no patient data',
+    movedEdit.status === 200 &&
+      movedRow[0]?.appointment_date === moveToDate &&
+      Boolean(movedAudit) &&
+      /fields=[^ ]*date/.test(movedAudit.details) &&
+      movedAudit.details.includes(`from_date=${editAuditDate}`) &&
+      movedAudit.details.includes(`to_date=${moveToDate}`) &&
+      !/Santos|Maria/.test(movedAudit.details),
+    `status=${movedEdit.status} date=${movedRow[0]?.appointment_date} details=${movedAudit?.details || ''}`
+  )
+
+  // (c) an edit whose audit write fails must roll the edit back
+  const rollbackDate = openDayAfter(169)
+  const rollbackId = await insertAppointment(rollbackDate, ['CBC'], 'pending')
+  const [beforeRollback] = await conn.execute('SELECT patient_name FROM appointments WHERE id = ?', [rollbackId])
+  await conn.query(
+    "CREATE TRIGGER e2e_audit_fail_edit BEFORE INSERT ON admin_audit_log FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'audit forced failure'"
+  )
+  let rollbackRes
+  try {
+    rollbackRes = await editAppointment13(
+      rollbackId,
+      booking({
+        last_name: 'ShouldNot',
+        first_name: 'Persist',
+        middle_name: 'X',
+        birthdate: '1988-02-03',
+        contact_number: '09990002222',
+        yakap_registered: false,
+        yakap_facility: null,
+        selected_tests: ['CBC'],
+        appointment_date: rollbackDate,
+      })
+    )
+  } finally {
+    await conn.query('DROP TRIGGER e2e_audit_fail_edit')
+  }
+  const [afterRollback] = await conn.execute('SELECT patient_name FROM appointments WHERE id = ?', [rollbackId])
+  add(
+    'audit: a failed audit write rolls the appointment edit back',
+    rollbackRes.status >= 500 && afterRollback[0]?.patient_name === beforeRollback[0]?.patient_name,
+    `status=${rollbackRes.status} before=${beforeRollback[0]?.patient_name} after=${afterRollback[0]?.patient_name}`
+  )
+
 } catch (e) {
   add('test run completed without crashing', false, note(e))
 } finally {
@@ -2064,6 +2681,7 @@ async function main() {
       if (!killed) add('server stopped', false, 'kill failed')
     }
   } catch { /* ignore */ }
+  try { if (conn2) await conn2.end() } catch { /* ignore */ }
   try { if (conn) await conn.end() } catch { /* ignore */ }
   try { if (db) await db.stop() } catch { /* ignore */ }
   }
