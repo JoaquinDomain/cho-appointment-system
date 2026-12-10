@@ -96,31 +96,60 @@ Run only during an approved install or change window, with MITCS and the databas
 owner aware:
 
 ```bash
-# Existing installation: additive capacity migration (safe before the new code).
-# It creates test_capacities or adds the walk-in capacity column, seeds missing
-# tests, and never changes appointments or overwrites an admin's saved capacity.
+# Existing installation: additive migrations (safe before the new code).
+# The capacity migration creates test_capacities or adds the walk-in column and
+# never overwrites an admin's saved capacity. The admin-management migration
+# only adds columns/indexes and the audit log; it does NOT change any existing
+# account's role.
 mysql -h 127.0.0.1 -u <dbuser> -p bcho_lab_appointment \
   < ./mysql/migrate_test_capacities.sql
+mysql -h 127.0.0.1 -u <dbuser> -p bcho_lab_appointment \
+  < ./mysql/migrate_admin_management.sql
 
-# Fresh installation (already includes test_capacities + seed):
+# Fresh installation (schema already includes both features):
 mysql -h 127.0.0.1 -u <dbuser> -p bcho_lab_appointment < ./mysql/schema.sql
 
+# Provision the initial superadmin (one time; never exposed over HTTP).
+# If this email is an existing admin that must become the superadmin, add
+# CHO_SUPERADMIN_PROMOTE_EXISTING=true for that single run.
+CHO_SUPERADMIN_EMAIL='superadmin@cho.gov.ph' \
+CHO_SUPERADMIN_PASSWORD='<from approved secret store>' \
+CHO_SUPERADMIN_FULL_NAME='CHO Super Admin' \
+CHO_SUPERADMIN_USERNAME='cho.superadmin' \
+node scripts/provision-superadmin.mjs
+
+# Optional: regular admins only (never superadmin).
 CHO_ADMIN_EMAIL='admin@cho.gov.ph' \
 CHO_ADMIN_PASSWORD='<from approved secret store>' \
-node scripts/seed-admin.mjs     # re-run to reset password; revokes sessions
+node scripts/seed-admin.mjs
 
-node scripts/check-database.mjs  # must report healthy, including test_capacities
+node scripts/check-database.mjs  # must report healthy, including admin roles + audit log
 ```
 
-Take a database backup before the capacity migration and confirm the new table:
+Take a database backup before the migrations and confirm the new tables/columns:
 
 ```bash
-mysql -h 127.0.0.1 -u <dbuser> -p bcho_lab_appointment \
-  -e "SELECT test_label, max_online_capacity, max_walkin_capacity FROM test_capacities ORDER BY test_label;"
+mysql -h 127.0.0.1 -u <dbuser> -p bcho_lab_appointment -e "
+  SELECT test_label, max_online_capacity, max_walkin_capacity FROM test_capacities ORDER BY test_label;
+  SELECT email, role, is_active, must_change_password FROM admin_users ORDER BY email;
+  SHOW TABLES LIKE 'admin_audit_log';"
 ```
 
-Use the approved secret-entry method for the admin password; do not paste it
-into shell history or commit it.
+Existing admins keep role `admin` after the migration. The provisioning script
+is the only way to create a superadmin or promote an existing admin. Use
+**Admins** in the dashboard to create staff `admin` accounts, edit their
+profiles, reset passwords and activate/deactivate access. Role changes are not
+available in the dashboard or the ordinary API.
+
+The script refuses a second superadmin, an unapproved promotion, or a password
+rotation unless `CHO_SUPERADMIN_ALLOW_ADDITIONAL=true`,
+`CHO_SUPERADMIN_PROMOTE_EXISTING=true`, or
+`CHO_SUPERADMIN_RESET_PASSWORD=true` is set for that run. It never prints the
+password or hash, revokes sessions when a password changes, and writes an audit
+row.
+
+Use the approved secret-entry method for admin/superadmin passwords; do not
+paste them into shell history or commit them.
 
 ## 5. Build and systemd service
 
@@ -247,16 +276,20 @@ restart production before inspecting the existing MITCS-managed configuration.
    commit, the verifier passes, and MITCS confirms the Nginx/error logs no longer
    show relevant 503 or upstream failures.
 
-### Capacity release order and rollback
+### Capacity + admin-management release order and rollback
 
 1. Backup `bcho_lab_appointment` (routine backups are required before any change).
-2. Apply `mysql/migrate_test_capacities.sql` and run the verification query above.
+2. Apply `mysql/migrate_test_capacities.sql` and
+   `mysql/migrate_admin_management.sql`, then run the verification queries above.
 3. Deploy/restart the new release and run the production verifier.
 4. If the release must be rolled back, restore the previous application release
-   first. The previous release ignores `test_capacities`, so leaving the table in
-   place is the safest default and preserves any capacity values for the next
-   deploy. Only after confirming the previous release is healthy and with MITCS
-   approval, optionally remove it with `DROP TABLE IF EXISTS test_capacities;`.
+   first. The previous release ignores `test_capacities`, the new `admin_users`
+   columns and `admin_audit_log`, so leaving them in place is the safest default
+   and preserves capacity values/account history for the next deploy. Only after
+   confirming the previous release is healthy and with MITCS approval, optionally
+   remove the capacity table with `DROP TABLE IF EXISTS test_capacities;`.
+   Leave the admin columns and audit table in place: dropping them risks losing
+   role/status information and the audit trail.
    Never restore the pre-change backup over production without an approved
    incident procedure — doing so would discard appointments created after the
    backup.
