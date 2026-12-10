@@ -81,15 +81,82 @@ async function checkDatabase() {
 
     // Check admin users
     console.log('6. Checking admin users...')
-    const [adminCheck] = await pool.query('SELECT email FROM admin_users')
+    const [adminColumns] = await pool.query(
+      `SELECT column_name AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'admin_users'`
+    )
+    const adminPresent = new Set(adminColumns.map((column) => column.name))
+    const requiredAdminColumns = [
+      'role',
+      'is_active',
+      'must_change_password',
+      'last_login_at',
+      'full_name',
+      'username',
+    ]
+    const missingAdminColumns = requiredAdminColumns.filter((name) => !adminPresent.has(name))
+    if (missingAdminColumns.length > 0) {
+      console.log(
+        `admin_users is missing ${missingAdminColumns.join(', ')} - apply mysql/migrate_admin_management.sql\n`
+      )
+      process.exitCode = 1
+    } else {
+      console.log('Admin role/status/profile columns exist')
+    }
+
+    const adminFields = ['email']
+    if (adminPresent.has('full_name')) adminFields.push('full_name')
+    if (adminPresent.has('username')) adminFields.push('username')
+    if (adminPresent.has('role')) adminFields.push('role')
+    if (adminPresent.has('is_active')) adminFields.push('is_active')
+    const [adminCheck] = await pool.query(`SELECT ${adminFields.join(', ')} FROM admin_users`)
     if (adminCheck.length > 0) {
       console.log('Admin users:')
       for (const admin of adminCheck) {
-        console.log(`   - ${admin.email}`)
+        const role = admin.role ? ` (${admin.role})` : ''
+        const state = Number(admin.is_active) === 0 ? ' [inactive]' : ''
+        const username = admin.username ? ` @${admin.username}` : ''
+        const name = admin.full_name ? ` ${admin.full_name}` : ''
+        console.log(`   - ${admin.email}${name}${username}${role}${state}`)
+      }
+      const activeSuperadmins = adminCheck.filter(
+        (admin) => admin.role === 'superadmin' && Number(admin.is_active) !== 0
+      ).length
+      if (activeSuperadmins === 0) {
+        console.log(
+          '\nWARNING: no active superadmin found - run scripts/provision-superadmin.mjs\n'
+        )
       }
       console.log()
     } else {
-      console.log('No admin users found - run seed-admin.mjs to create one\n')
+      console.log(
+        'No admin users found - run scripts/provision-superadmin.mjs for the first superadmin\n'
+      )
+    }
+
+    console.log('7. Checking admin audit log...')
+    const [auditCheck] = await pool.query(
+      'SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?',
+      ['admin_audit_log']
+    )
+    if (auditCheck.length === 0) {
+      console.log(
+        'admin_audit_log table NOT found - apply mysql/migrate_admin_management.sql\n'
+      )
+      process.exitCode = 1
+    } else {
+      const [auditIp] = await pool.query(
+        'SELECT column_name AS name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?',
+        ['admin_audit_log', 'ip_address']
+      )
+      if (auditIp.length === 0) {
+        console.log(
+          'admin_audit_log.ip_address column NOT found - apply mysql/migrate_admin_management.sql\n'
+        )
+        process.exitCode = 1
+      }
+      const [auditCount] = await pool.query('SELECT COUNT(*) AS count FROM admin_audit_log')
+      console.log(`admin_audit_log rows: ${auditCount[0].count}\n`)
     }
 
     console.log('Database check complete')
