@@ -57,14 +57,43 @@ CREATE TABLE IF NOT EXISTS appointments (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- Admin credentials (passwords stored as scrypt hashes, never plaintext).
--- MySQL has no non-deterministic default for a string column, so created_at
--- uses a DATETIME default instead of SQLite's ISO string. The app never reads
--- this column. Run the connection with time_zone='+00:00' to store UTC.
+-- full_name/username/role/is_active/must_change_password/last_login_at were
+-- added with the superadmin admin-management feature. Existing installations
+-- should apply mysql/migrate_admin_management.sql instead of re-running this
+-- whole file. New accounts are created as role 'admin'; the initial
+-- 'superadmin' is created only by scripts/provision-superadmin.mjs.
+-- last_login_at is ISO-8601 UTC written by the app. created_at uses a
+-- DATETIME default; the app formats it for display.
 CREATE TABLE IF NOT EXISTS admin_users (
   email VARCHAR(254) NOT NULL,                -- lowercase, max length enforced by the app
   password_hash VARCHAR(255) NOT NULL,
+  full_name VARCHAR(100) NOT NULL DEFAULT '', -- display name; falls back to email
+  username VARCHAR(64) NULL DEFAULT NULL,     -- lowercase login alias, unique when set
+  role VARCHAR(16) NOT NULL DEFAULT 'admin'
+    CONSTRAINT chk_admin_users_role CHECK (role IN ('admin', 'superadmin')),
+  is_active TINYINT(1) NOT NULL DEFAULT 1
+    CONSTRAINT chk_admin_users_is_active CHECK (is_active IN (0, 1)),
+  must_change_password TINYINT(1) NOT NULL DEFAULT 0
+    CONSTRAINT chk_admin_users_must_change_password CHECK (must_change_password IN (0, 1)),
+  last_login_at VARCHAR(32) NULL DEFAULT NULL, -- ISO-8601 UTC
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  PRIMARY KEY (email)
+  PRIMARY KEY (email),
+  UNIQUE KEY uq_admin_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Audit trail for superadmin account management. No foreign keys so the log
+-- can keep the actor/target email even if an account is removed manually.
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  actor_email VARCHAR(254) NOT NULL,
+  action VARCHAR(32) NOT NULL,
+  target_email VARCHAR(254) NOT NULL DEFAULT '',
+  details VARCHAR(500) NOT NULL DEFAULT '',
+  ip_address VARCHAR(45) NOT NULL DEFAULT '',
+  created_at VARCHAR(32) NOT NULL,             -- ISO-8601 UTC, set by the app
+  PRIMARY KEY (id),
+  KEY idx_admin_audit_created (created_at),
+  KEY idx_admin_audit_target (target_email)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- Opaque session tokens (only SHA-256 hashes stored; raw token lives in the httpOnly cookie).
@@ -140,3 +169,24 @@ VALUES
   ('Gram Staining', 25, 25, '2026-01-01T00:00:00.000Z', 'schema-seed'),
   ('Pap Smear', 5, 5, '2026-01-01T00:00:00.000Z', 'schema-seed'),
   ('ECG', 15, 0, '2026-01-01T00:00:00.000Z', 'schema-seed');
+
+-- Per-date capacity override. Optional: a test without a row for a given date
+-- keeps using its test_capacities default, so applying this schema never
+-- changes the effective capacity of an existing date. One row = one test on one
+-- date; (test_label, appointment_date) is the primary key.
+CREATE TABLE IF NOT EXISTS test_capacity_overrides (
+  test_label VARCHAR(120) NOT NULL,
+  appointment_date VARCHAR(10) NOT NULL,       -- YYYY-MM-DD
+  max_online_capacity INT UNSIGNED NOT NULL,
+  max_walkin_capacity INT UNSIGNED NOT NULL,
+  updated_at VARCHAR(32) NOT NULL,
+  updated_by VARCHAR(254) NOT NULL DEFAULT '',
+  PRIMARY KEY (test_label, appointment_date),
+  KEY idx_capacity_overrides_date (appointment_date),
+  CONSTRAINT chk_capacity_overrides_online
+    CHECK (max_online_capacity BETWEEN 0 AND 100000),
+  CONSTRAINT chk_capacity_overrides_walkin
+    CHECK (max_walkin_capacity BETWEEN 0 AND 100000),
+  CONSTRAINT chk_capacity_overrides_date
+    CHECK (CHAR_LENGTH(appointment_date) = 10)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

@@ -11,13 +11,17 @@
     "test:calendar": "node tests/calendar-first-load.mjs",
     "test:mysql": "node security-tests/mysql-e2e.mjs",
     "test:capacity": "node security-tests/capacity-e2e.mjs",
+    "test:admin": "node security-tests/mysql-e2e.mjs",
+    "seed:admin": "node scripts/seed-admin.mjs",
+    "provision:superadmin": "node scripts/provision-superadmin.mjs",
+    "check:db": "node scripts/check-database.mjs",
     "verify:deploy": "node scripts/verify-site.mjs"
   },
   "dependencies": {
     "html5-qrcode": "^2.3.8",
     "lucide-react": "^1.34.0",
     "mysql2": "^3.24.4",
-    "next": "^16.3.6",
+    "next": "^16.5.1",
     "qrcode.react": "^4.2.0",
     "react": "19.2.8",
     "react-dom": "19.2.8"
@@ -28,9 +32,12 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.3.2",
+    "eslint-config-next": "16.5.1",
     "mysql-memory-server": "^1.16.0",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "overrides": {
+    "source-map-js": "1.2.4"
   }
 }

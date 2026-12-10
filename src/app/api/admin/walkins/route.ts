@@ -1,17 +1,21 @@
 import { NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
-import { dbQuery, dbRun } from '@/lib/db/mysql'
+import { dbRun, dbTransaction } from '@/lib/db/mysql'
 import { requireAdmin } from '@/lib/auth/session'
 import { validateAppointmentInput } from '@/lib/validation'
 import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit'
 import { isOnlineOnly } from '@/lib/types'
-import { getWalkinTestCapacities } from '@/lib/test-capacities'
+import {
+  ensureTestCapacitiesTable,
+  lockAndResolveCapacity,
+} from '@/lib/test-capacities'
 import { isMissingStatusColumn } from '@/lib/status-column'
 import { isMissingSourceColumn, ensureSourceColumn } from '@/lib/source-column'
 import { isMissingContactColumn, ensureContactColumn } from '@/lib/contact-column'
 import { isMissingNameColumn, ensureNameColumns } from '@/lib/name-columns'
 import { countBookedTestsBySource, type QuotaRow } from '@/lib/quota-count'
 import { getDateBlockNote } from '@/lib/blocked-dates'
+import { crossOriginRejection } from '@/lib/security/origin'
 
 // POST /api/admin/walkins, admin only. Patient is here in person.
 // No turnstile, login is enough. Walk-ins use the admin-configured
@@ -21,6 +25,9 @@ export async function POST(req: Request) {
   if ('error' in auth) {
     return NextResponse.json({ error: auth.error }, { status: auth.status })
   }
+
+  const originError = crossOriginRejection(req)
+  if (originError) return originError
 
   const ip = getClientIp(req)
   const rl = checkRateLimit(`walkin:${ip}`, 60, 60 * 1000)
@@ -67,71 +74,16 @@ export async function POST(req: Request) {
     )
   }
 
-  let existing: QuotaRow[]
   try {
-    try {
-      existing = await dbQuery<QuotaRow>(
-        'SELECT selected_tests, status, source FROM appointments WHERE appointment_date = ?',
-        [parsed.data.appointment_date]
-      )
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : ''
-      if (isMissingSourceColumn(msg)) {
-        await ensureSourceColumn()
-        try {
-          existing = await dbQuery<QuotaRow>(
-            'SELECT selected_tests, status, source FROM appointments WHERE appointment_date = ?',
-            [parsed.data.appointment_date]
-          )
-        } catch {
-          existing = await dbQuery<QuotaRow>(
-            'SELECT selected_tests, status FROM appointments WHERE appointment_date = ?',
-            [parsed.data.appointment_date]
-          )
-        }
-      } else if (isMissingStatusColumn(msg)) {
-        existing = await dbQuery<QuotaRow>(
-          'SELECT selected_tests FROM appointments WHERE appointment_date = ?',
-          [parsed.data.appointment_date]
-        )
-      } else {
-        throw e
-      }
-    }
+    await ensureTestCapacitiesTable()
+    // Per-date capacity is migration-first: no runtime initialisation. The
+    // booking path falls back to the test defaults when the table is absent.
   } catch (e) {
-    console.error('Walk-in quota check failed:', e)
-    return NextResponse.json({ error: 'Failed to validate test quotas.' }, { status: 500 })
-  }
-
-  // walkin must fit in the admin-configured walk-in capacity per test
-  let walkinCapacities: Record<string, number>
-  try {
-    walkinCapacities = await getWalkinTestCapacities()
-  } catch (e) {
-    console.error('Walk-in capacity lookup failed:', e)
+    console.error('Capacity table initialization failed:', e)
     return NextResponse.json({ error: 'Failed to validate test capacities.' }, { status: 500 })
   }
 
-  const split = countBookedTestsBySource(existing)
-  const overLimit: string[] = []
-  for (const label of parsed.data.selected_tests) {
-    const walkinCapacity = walkinCapacities[label] ?? 0
-    const walkinBooked = split.walkin[label] || 0
-    if (walkinBooked >= walkinCapacity) {
-      overLimit.push(
-        `${label} (Walk-in capacity: ${walkinCapacity}, Booked: ${walkinBooked})`
-      )
-    }
-  }
-  if (overLimit.length > 0) {
-    return NextResponse.json(
-      {
-        error: `Daily walk-in capacity for ${parsed.data.appointment_date} is full: ${overLimit.join(', ')}.`,
-      },
-      { status: 400 }
-    )
-  }
-
+  const tests = parsed.data.selected_tests
   const id = randomUUID()
   const createdAt = new Date().toISOString()
   const params = [
@@ -146,7 +98,7 @@ export async function POST(req: Request) {
     parsed.data.consultation_facility,
     parsed.data.yakap_registered ? 1 : 0,
     parsed.data.yakap_facility,
-    JSON.stringify(parsed.data.selected_tests),
+    JSON.stringify(tests),
     parsed.data.appointment_date,
     createdAt,
   ]
@@ -157,57 +109,111 @@ export async function POST(req: Request) {
     parsed.data.consultation_facility,
     parsed.data.yakap_registered ? 1 : 0,
     parsed.data.yakap_facility,
-    JSON.stringify(parsed.data.selected_tests),
+    JSON.stringify(tests),
     parsed.data.appointment_date,
     createdAt,
   ]
-  const insertMain = () =>
+  const insertSql = `INSERT INTO appointments
+    (id, patient_name, last_name, first_name, middle_name, birthdate, age, contact_number, consultation_facility, yakap_registered, yakap_facility, selected_tests, appointment_date, status, source, created_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', 'walkin', ?)`
+
+  type WalkinResult = { booked: true } | { booked: false; overLimit: string[] }
+
+  // The capacity check and the insert share one transaction. The
+  // test_capacities row is the serialisation point (locked in label order, the
+  // same order the online booking path uses), so two counters registering the
+  // same test at the same moment cannot both take the last walk-in slot, and a
+  // walk-in cannot slip past a capacity reduction that commits mid-request.
+  const runWalkin = () =>
+    dbTransaction<WalkinResult>(
+      async (tx) => {
+        // Effective walk-in capacity for this date (override ?? default),
+        // with the capacity rows locked until commit.
+        const resolved = await lockAndResolveCapacity(
+          tx,
+          tests,
+          parsed.data.appointment_date
+        )
+
+        const existing = await tx.query<QuotaRow>(
+          'SELECT selected_tests, status, source FROM appointments WHERE appointment_date = ? FOR UPDATE',
+          [parsed.data.appointment_date]
+        )
+        const split = countBookedTestsBySource(existing)
+
+        const overLimit: string[] = []
+        for (const label of tests) {
+          const capacity = resolved.walkin[label] ?? 0
+          const booked = split.walkin[label] || 0
+          if (booked >= capacity) {
+            overLimit.push(`${label} (Walk-in capacity: ${capacity}, Booked: ${booked})`)
+          }
+        }
+        if (overLimit.length > 0) return { booked: false, overLimit }
+
+        await tx.run(insertSql, params)
+        return { booked: true }
+      },
+      { readCommitted: true }
+    )
+
+  const legacyInsert = () =>
     dbRun(
       `INSERT INTO appointments
-        (id, patient_name, last_name, first_name, middle_name, birthdate, age, contact_number, consultation_facility, yakap_registered, yakap_facility, selected_tests, appointment_date, status, source, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', 'walkin', ?)`,
-      params
+        (id, patient_name, age, consultation_facility, yakap_registered, yakap_facility, selected_tests, appointment_date, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      legacyParams
     )
-  try {
-    await insertMain()
-  } catch (e) {
-    // if contact or name/birthdate columns missing, add then try again
-    if (isMissingContactColumn(e instanceof Error ? e.message : '')) {
-      const healed = await ensureContactColumn()
-      if (healed.ok) {
+
+  let result: WalkinResult
+  let deadlockRetries = 0
+  let healedContact = false
+  let healedName = false
+  let healedSource = false
+  for (;;) {
+    try {
+      result = await runWalkin()
+      break
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : ''
+
+      if (/deadlock|lock wait timeout/i.test(msg) && deadlockRetries < 3) {
+        deadlockRetries += 1
+        await new Promise((resolve) => setTimeout(resolve, 25 * deadlockRetries))
+        continue
+      }
+
+      // Very old database: add the missing columns, then re-run the whole
+      // transaction so capacity is rechecked after the schema change.
+      if (isMissingContactColumn(msg) && !healedContact) {
+        healedContact = true
+        const healed = await ensureContactColumn()
+        if (healed.ok) continue
+        console.error('Walk-in registration needs contact-number migration:', healed.message)
+      } else if (isMissingNameColumn(msg) && !healedName) {
+        healedName = true
+        const healed = await ensureNameColumns()
+        if (healed.ok) continue
+        console.error('Walk-in registration needs names/birthday migration:', healed.message)
+      } else if (isMissingSourceColumn(msg) && !healedSource) {
+        healedSource = true
+        const healed = await ensureSourceColumn()
+        if (healed.ok) continue
+        console.error('Walk-in registration needs source migration:', healed.message)
+      }
+
+      // A database that predates status/source cannot hold the walk-in split at
+      // all; keep the old behaviour there (legacy insert without them).
+      if (isMissingStatusColumn(msg) || isMissingSourceColumn(msg)) {
         try {
-          await insertMain()
+          await legacyInsert()
           return NextResponse.json({ success: true, id }, { status: 201 })
         } catch (retryErr) {
-          e = retryErr
+          console.error('Walk-in insert failed (legacy retry):', retryErr)
+          return NextResponse.json({ error: 'Failed to register walk-in.' }, { status: 500 })
         }
       }
-    }
-    if (isMissingNameColumn(e instanceof Error ? e.message : '')) {
-      const healed = await ensureNameColumns()
-      if (healed.ok) {
-        try {
-          await insertMain()
-          return NextResponse.json({ success: true, id }, { status: 201 })
-        } catch (retryErr) {
-          e = retryErr
-        }
-      }
-    }
-    const msg = e instanceof Error ? e.message : ''
-    if (isMissingStatusColumn(msg) || isMissingSourceColumn(msg)) {
-      try {
-        await dbRun(
-          `INSERT INTO appointments
-            (id, patient_name, age, consultation_facility, yakap_registered, yakap_facility, selected_tests, appointment_date, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          legacyParams
-        )
-      } catch (retryErr) {
-        console.error('Walk-in insert failed (legacy retry):', retryErr)
-        return NextResponse.json({ error: 'Failed to register walk-in.' }, { status: 500 })
-      }
-    } else {
+
       // details stay in server logs — never sent to clients
       console.error('Walk-in insert failed:', e)
       if (/CHECK|constraint/i.test(msg)) {
@@ -215,6 +221,15 @@ export async function POST(req: Request) {
       }
       return NextResponse.json({ error: 'Failed to register walk-in.' }, { status: 500 })
     }
+  }
+
+  if (!result.booked) {
+    return NextResponse.json(
+      {
+        error: `Daily walk-in capacity for ${parsed.data.appointment_date} is full: ${result.overLimit.join(', ')}.`,
+      },
+      { status: 400 }
+    )
   }
 
   return NextResponse.json({ success: true, id }, { status: 201 })

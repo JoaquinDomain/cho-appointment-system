@@ -20,6 +20,13 @@ A modern, full-stack laboratory appointment booking system for the City Health O
 - **Block a Date**: Close any day to new bookings — patients see it greyed out
   with the reason, walk-ins are refused too, existing appointments stay put
 - **Site Access QR Poster**: Printable poster with site QR code for health stations
+- **Superadmin Account Management**: create `admin` accounts, edit names and
+  usernames, reset passwords to one-time temporary credentials, and
+  activate/deactivate access; every change is recorded in an audit log.
+  Roles are fixed at creation (`admin`) and only the provisioning script can
+  create a `superadmin`.
+- **Forced Password Change**: temporary passwords must be replaced before the
+  account can use the dashboard
 
 ## Tech Stack
 
@@ -61,11 +68,16 @@ MYSQL_PASSWORD=...
 
 4. Set up the MySQL database:
 - `mysql -u root -p bcho_lab_appointment < ./mysql/schema.sql`
-- See SETUP.md for the full guide (app user grants, seeding, backups)
+- See SETUP.md for the full guide (app user grants, provisioning, backups)
 
-5. Create admin user:
-- Run `node scripts/seed-admin.mjs` with `CHO_ADMIN_EMAIL` / `CHO_ADMIN_PASSWORD` set
-- Use these credentials to login at `/admin`
+5. Create the first superadmin (one time, server-side):
+- Run `node scripts/provision-superadmin.mjs` with `CHO_SUPERADMIN_EMAIL`,
+  `CHO_SUPERADMIN_PASSWORD`, `CHO_SUPERADMIN_FULL_NAME` and
+  `CHO_SUPERADMIN_USERNAME` set
+- Use these credentials to log in at `/admin`, then create staff `admin`
+  accounts from **Admins**
+- `node scripts/seed-admin.mjs` is for additional regular admins only; it never
+  creates or promotes a superadmin
 
 ### Running Locally
 
@@ -85,7 +97,7 @@ npm start
 ### Tests
 
 ```bash
-node scripts/check-database.mjs        # connectivity + schema/seed sanity
+node scripts/check-database.mjs        # connectivity + schema/superadmin sanity
 node security-tests/mysql-e2e.mjs      # full booking/admin/auth suite against a
                                        # throwaway MySQL 8.0 (downloaded on first run)
 node security-tests/capacity-e2e.mjs   # capacity CRUD, availability, concurrency,
@@ -99,8 +111,12 @@ The system uses MySQL tables (see `mysql/schema.sql`):
 - `appointments`: UUID id, patient name/age/contact number, consultation facility, YAKAP
   status + facility, `selected_tests` (JSON array), appointment date,
   booking timestamp — with CHECK constraints and indexes
-- `admin_users`: admin email + scrypt password hash
+- `admin_users`: admin email (login), optional unique username, full name,
+  scrypt password hash, role (`admin` / `superadmin`), active flag,
+  forced-password-change flag, last login time
 - `admin_sessions`: hashed opaque session tokens with expiry
+- `admin_audit_log`: who created, edited, reset, activated or deactivated an
+  admin account, with actor/target and IP address
 - `blocked_dates`: days closed by an admin (`blocked_date` PK, optional reason,
   who blocked it and when) — refuses new online bookings and walk-ins only
 - `test_capacities`: admin-managed daily online and walk-in capacity per
@@ -183,11 +199,14 @@ npm start            # listens on PORT (default 3000)
 ```
 cho-appointment-system/
 ├── mysql/
-│   └── schema.sql                # MySQL tables, constraints, indexes
+│   ├── schema.sql                # MySQL tables, constraints, indexes
+│   ├── migrate_test_capacities.sql
+│   └── migrate_admin_management.sql
 ├── scripts/
 │   ├── db-env.mjs                # shared MySQL pool for scripts
-│   ├── check-database.mjs        # connectivity + schema/seed check
-│   └── seed-admin.mjs            # Seed admin user into MySQL
+│   ├── check-database.mjs        # connectivity + schema/superadmin check
+│   ├── provision-superadmin.mjs  # One-time secure superadmin provisioning
+│   └── seed-admin.mjs            # Seed a regular (non-superadmin) admin
 ├── security-tests/
 │   ├── mysql-e2e.mjs             # end-to-end suite against MySQL
 │   └── auth-e2e.mjs              # auth/session suite
@@ -196,7 +215,7 @@ cho-appointment-system/
 │   │   ├── admin/
 │   │   │   └── page.tsx          # Admin dashboard with auth
 │   │   ├── api/
-│   │   │   ├── admin/            # login/logout/me/walkins/blocked dates
+│   │   │   ├── admin/            # login/logout/me/walkins/blocked dates/users
 │   │   │   ├── appointments/     # booking + admin CRUD
 │   │   │   ├── blocked-dates/    # public list of closed days
 │   │   │   └── quotas/           # daily availability counts

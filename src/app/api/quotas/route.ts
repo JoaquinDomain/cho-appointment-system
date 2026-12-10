@@ -37,6 +37,15 @@ export async function GET(request: Request) {
         totalCounts: snapshot.totalCounts,
         capacities: snapshot.capacities,
         walkinCapacities: snapshot.walkinCapacities,
+        // Which tests carry a per-date override, plus the test-level default
+        // they fall back to. Business data only: the counts above are already
+        // public and no patient information is involved.
+        overrides: snapshot.overrides,
+        // false when the per-date override table is missing: the capacities
+        // above are then the test-level defaults, not "this date has none".
+        overridesAvailable: snapshot.overridesAvailable,
+        defaultCapacities: snapshot.defaultCapacities,
+        defaultWalkinCapacities: snapshot.defaultWalkinCapacities,
         available: snapshot.available,
         walkinAvailable: snapshot.walkinAvailable,
         tests: snapshot.tests,

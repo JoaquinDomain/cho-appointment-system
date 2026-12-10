@@ -1,6 +1,8 @@
 /* Local dev database: boots a throwaway MySQL 8.0 (mysql-memory-server),
- * applies ./mysql/schema.sql, seeds an admin, and writes MYSQL_* into
- * .env.local. Keeps running until Ctrl+C — data dies with this process.
+ * applies ./mysql/schema.sql, seeds a local superadmin for testing account
+ * management, and writes MYSQL_* into .env.local. This is a throwaway local
+ * database only; production superadmins must use provision-superadmin.mjs.
+ * Keeps running until Ctrl+C — data dies with this process.
  *
  *   CHO_ADMIN_EMAIL=... CHO_ADMIN_PASSWORD=... node scripts/dev-db.mjs
  * (password is generated and printed when CHO_ADMIN_PASSWORD is unset)
@@ -48,11 +50,14 @@ if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || password.length < 12) {
   await db.stop();
   process.exit(1);
 }
-await conn.execute('INSERT INTO admin_users (email, password_hash) VALUES (?, ?) ON DUPLICATE KEY UPDATE password_hash = ?', [
-  email,
-  hashPassword(password),
-  hashPassword(password),
-]);
+const passwordHash = hashPassword(password);
+await conn.execute(
+  `INSERT INTO admin_users
+     (email, password_hash, role, is_active, must_change_password)
+   VALUES (?, ?, 'superadmin', 1, 0)
+   ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash)`,
+  [email, passwordHash]
+);
 console.log(`Admin ready: ${email} / ${password}${generated ? '  (generated)' : ''}`);
 
 const envPath = resolve(process.cwd(), '.env.local');

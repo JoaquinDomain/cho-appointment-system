@@ -3,7 +3,8 @@ import { unavailableDateReason } from './dates/holidays'
 
 export { unavailableDateReason } from './dates/holidays'
 
-const MAX_TESTS = LABORATORY_TESTS.length
+// Exported so stored-data readers enforce the same ceiling as the booking form.
+export const MAX_TESTS = LABORATORY_TESTS.length
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const FACILITIES = new Set<string>(HEALTH_FACILITIES as readonly string[])
 const TESTS = new Set<string>(LABORATORY_TESTS as readonly string[])

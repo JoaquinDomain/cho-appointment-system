@@ -13,17 +13,23 @@ mysql -u root -p -e "CREATE DATABASE bcho_lab_appointment
 mysql -u root -p bcho_lab_appointment < ./mysql/schema.sql
 ```
 
-This creates `appointments`, `admin_users`, and `admin_sessions` (empty —
-fresh start; see `mysql/schema.sql` for constraints, CHECK rules and indexes).
-`blocked_dates` (days closed by an admin) is in the same file and the app also
-creates it on first use. `test_capacities` (admin-managed daily online and
-walk-in capacity per test) is seeded once with the previous hardcoded limits.
+This creates `appointments`, `admin_users`, `admin_sessions`, and
+`admin_audit_log` (empty — fresh start; see `mysql/schema.sql` for constraints,
+CHECK rules and indexes). `blocked_dates` (days closed by an admin) is in the
+same file and the app also creates it on first use. `test_capacities`
+(admin-managed daily online and walk-in capacity per test) is seeded once with
+the previous hardcoded limits.
 
-For an existing database, apply only the additive capacity migration:
+For an existing database, apply the additive migrations:
 
 ```bash
 mysql -u root -p bcho_lab_appointment < ./mysql/migrate_test_capacities.sql
+mysql -u root -p bcho_lab_appointment < ./mysql/migrate_admin_management.sql
 ```
+
+The admin-management migration only adds columns, indexes and the audit table.
+It does **not** change any existing account's role: accounts stay `admin` until
+a superadmin is deliberately provisioned (step 3).
 
 Create an application user (do not run the app as `root`):
 
@@ -64,7 +70,10 @@ Admin-mode redirect (local development only — `next dev`):
 # NEXT_PUBLIC_PATIENT_SITE_URL=https://your-patient-site.example.com
 ```
 
-## 3. Seed the first admin
+## 3. Provision the first superadmin
+
+The first `superadmin` must be created on the server with the provisioning
+script. The app and the admin UI cannot create or promote a superadmin.
 
 ```powershell
 $env:MYSQL_HOST='127.0.0.1'
@@ -72,13 +81,37 @@ $env:MYSQL_PORT='3306'
 $env:MYSQL_DATABASE='bcho_lab_appointment'
 $env:MYSQL_USER='cho_app'
 $env:MYSQL_PASSWORD='...'
-$env:CHO_ADMIN_EMAIL='admin@cho.gov.ph'
-$env:CHO_ADMIN_PASSWORD='a-strong-password-min-12-chars'
-node scripts/seed-admin.mjs
+$env:CHO_SUPERADMIN_EMAIL='admin@cho.gov.ph'
+$env:CHO_SUPERADMIN_PASSWORD='a-strong-password-min-12-chars'
+$env:CHO_SUPERADMIN_FULL_NAME='CHO Super Admin'
+$env:CHO_SUPERADMIN_USERNAME='cho.superadmin'
+node scripts/provision-superadmin.mjs
 ```
 
-Re-running for the same email resets its password **and revokes all
-existing sessions** for that admin (stale cookies stop working).
+The script refuses to create a second superadmin, to promote an existing
+account, or to reset an existing superadmin's password unless the matching
+explicit flag is set for that one run:
+
+- `CHO_SUPERADMIN_PROMOTE_EXISTING=true` — promote the specified existing
+  account to `superadmin` (for an installation that already has an admin).
+- `CHO_SUPERADMIN_ALLOW_ADDITIONAL=true` — create another superadmin.
+- `CHO_SUPERADMIN_RESET_PASSWORD=true` — rotate the specified superadmin's
+  password and revoke its sessions.
+
+It never prints the password or hash, writes an audit row, and is safe to re-run
+(idempotent when nothing changes). Use the approved secret-entry method; do not
+put the password in shell history.
+
+Log in at `/admin` as the superadmin and use **Admins** to create staff
+accounts. Accounts created there are always `admin`, use the password entered
+by the superadmin, and do not require a forced password change. Password resets
+generate a one-time temporary password that must be changed at next login.
+
+`node scripts/seed-admin.mjs` is optional and creates a regular `admin` only
+(`CHO_ADMIN_EMAIL`, `CHO_ADMIN_PASSWORD`, optional `CHO_ADMIN_FULL_NAME` and
+`CHO_ADMIN_USERNAME`). It never creates or promotes a superadmin. Re-running it
+for the same email resets that admin's password, reactivates it, clears any
+forced password change, and revokes its sessions; it does not change the role.
 
 ## 4. Run & verify
 
@@ -95,7 +128,7 @@ node security-tests/mysql-e2e.mjs    # boots a throwaway MySQL 8.0 and runs
                                      # the full booking/admin/auth suite
 ```
 
-Log in at `/admin` with the seeded credentials.
+Log in at `/admin` with the provisioned superadmin credentials.
 
 ## 5. Backups
 
@@ -110,9 +143,11 @@ mysqldump -u cho_app -p --single-transaction --routines \
 - Schedule it (weekly is a reasonable start) and copy exports to secure
   off-machine storage. Restore practice: load a dump into a *scratch*
   database first, never over production.
-- Column additions are applied automatically by the app on first use
-  (`src/lib/*-column.ts`); for a fresh database `mysql/schema.sql`
-  already contains every column.
+- Additive column/table changes are applied automatically by the app on first
+  use (for example admin roles in `src/lib/auth/admin-accounts.ts` and
+  capacities in `src/lib/test-capacities.ts`); `mysql/schema.sql` already
+  contains every column for a fresh database. The standalone migration files
+  under `mysql/` are for DBAs who prefer to apply changes during a window.
 
 ## Security notes
 

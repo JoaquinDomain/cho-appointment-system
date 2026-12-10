@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
-import { getSessionEmail } from '@/lib/auth/session'
+import { requireAdmin } from '@/lib/auth/session'
 import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit'
+
+export const dynamic = 'force-dynamic'
 
 // check who is logged in
 export async function GET(req: Request) {
@@ -9,12 +11,17 @@ export async function GET(req: Request) {
   if (!rl.allowed) {
     return NextResponse.json({ error: 'Too many requests.' }, { status: 429 })
   }
-  let email: string | null
-  try {
-    email = await getSessionEmail(req)
-  } catch {
-    return NextResponse.json({ error: 'Admin service unavailable.' }, { status: 503 })
+
+  const auth = await requireAdmin(req, { allowPasswordChangeRequired: true })
+  if ('error' in auth) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status })
   }
-  if (!email) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 })
-  return NextResponse.json({ email })
+
+  return NextResponse.json({
+    email: auth.email,
+    fullName: auth.fullName,
+    username: auth.username,
+    role: auth.role,
+    mustChangePassword: auth.mustChangePassword,
+  })
 }

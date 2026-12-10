@@ -23,7 +23,18 @@ export default async function proxy(request: NextRequest) {
       (p) => pathname === p.path && p.methods.includes(request.method)
     )
     if (!isPublic) {
-      const ok = await hasValidSession(request)
+      let ok: boolean
+      try {
+        ok = await hasValidSession(request)
+      } catch (e) {
+        // An unreachable database is not an authentication failure: say so
+        // instead of telling a signed-in admin they are logged out.
+        console.error('Proxy session check failed:', e)
+        return NextResponse.json(
+          { error: 'Admin service unavailable.' },
+          { status: 503 }
+        )
+      }
       if (!ok) {
         return NextResponse.json(
           { error: 'Unauthorized. Admin access required.' },

@@ -5,6 +5,7 @@ import { isValidUuid } from '@/lib/validation'
 import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit'
 import { mapAppointmentRow, type AppointmentRow } from '@/lib/appointments'
 import { isMissingCheckedInColumn, ensureCheckedInColumn } from '@/lib/checked-in-column'
+import { crossOriginRejection } from '@/lib/security/origin'
 
 // Manila time (clinic operates in the Philippines, UTC+8).
 function manilaToday(): string {
@@ -19,6 +20,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if ('error' in auth) {
     return NextResponse.json({ error: auth.error }, { status: auth.status })
   }
+
+  const originError = crossOriginRejection(req)
+  if (originError) return originError
 
   const ip = getClientIp(req)
   const rl = checkRateLimit(`checkin:${ip}`, 60, 60 * 1000)
