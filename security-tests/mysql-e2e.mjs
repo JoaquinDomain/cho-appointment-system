@@ -13,7 +13,7 @@
 //   node security-tests/mysql-e2e.mjs
 import { spawn, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { createHash, randomBytes, scryptSync } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { resolve } from 'node:path'
 import { createDB } from 'mysql-memory-server'
 import mysql from 'mysql2/promise'
@@ -58,6 +58,14 @@ function hashPassword(pw) {
   const salt = randomBytes(16).toString('base64')
   const hash = scryptSync(pw, salt, 64, { N: 16384, r: 8, p: 1 }).toString('base64')
   return `scrypt$v=1$n=16384$r=8$p=1$${salt}$${hash}`
+}
+
+function verifyPassword(pw, stored) {
+  const parts = String(stored || '').split('$')
+  if (parts.length !== 7) return false
+  const expected = Buffer.from(parts[6], 'base64')
+  const actual = scryptSync(pw, parts[5], expected.length, { N: 16384, r: 8, p: 1 })
+  return timingSafeEqual(expected, actual)
 }
 
 const FACILITY = 'CHO Main / Bacolod City Health Office'
@@ -145,10 +153,10 @@ async function main() {
 
   const adminEmail = 'e2e-admin@example.com'
   const adminPassword = randomBytes(16).toString('base64')
-  await conn.execute('INSERT INTO admin_users (email, password_hash) VALUES (?, ?)', [
-    adminEmail,
-    hashPassword(adminPassword),
-  ])
+  await conn.execute(
+    "INSERT INTO admin_users (email, password_hash, role) VALUES (?, ?, 'superadmin')",
+    [adminEmail, hashPassword(adminPassword)]
+  )
 
   const uuid = '11111111-2222-4333-8444-555555555555'
   const createdAt = new Date().toISOString()
@@ -219,10 +227,10 @@ async function main() {
   const [cascade] = await conn.execute('SELECT COUNT(*) AS c FROM admin_sessions WHERE email = ?', [adminEmail])
   add('FK ON DELETE CASCADE removes sessions with the admin', Number(cascade[0].c) === 0, `left=${cascade[0].c}`)
   // re-create the admin for the HTTP tests
-  await conn.execute('INSERT INTO admin_users (email, password_hash) VALUES (?, ?)', [
-    adminEmail,
-    hashPassword(adminPassword),
-  ])
+  await conn.execute(
+    "INSERT INTO admin_users (email, password_hash, role) VALUES (?, ?, 'superadmin')",
+    [adminEmail, hashPassword(adminPassword)]
+  )
 
   // ---------- 2b. ported scripts, same env the app gets ----------
   const runScript = (rel, extra = {}) =>
@@ -263,6 +271,385 @@ async function main() {
     seedRun.status === 0 && seedRows2.length === 1 && seedRows2[0].password_hash !== seedRows1[0].password_hash,
     `exit=${seedRun.status} rows=${seedRows2.length}`
   )
+
+  // ---------- 2c. migration + initial superadmin provisioning ----------
+  const migrationDb = 'cho_admin_migration_test'
+  await conn.query(`DROP DATABASE IF EXISTS ${migrationDb}`)
+  await conn.query(
+    `CREATE DATABASE ${migrationDb} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci`
+  )
+  const legacyConn = await mysql.createConnection({
+    host: '127.0.0.1',
+    port: db.port,
+    user: db.username,
+    password: '',
+    database: migrationDb,
+    dateStrings: true,
+    multipleStatements: true,
+  })
+
+  const legacyEmail = 'legacy-admin@example.com'
+  const legacyPassword = randomBytes(16).toString('base64')
+  const legacyHash = hashPassword(legacyPassword)
+  await legacyConn.query(
+    `CREATE TABLE admin_users (
+       email VARCHAR(254) NOT NULL,
+       password_hash VARCHAR(255) NOT NULL,
+       created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+       PRIMARY KEY (email)
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`
+  )
+  await legacyConn.query(
+    `CREATE TABLE admin_sessions (
+       token_hash CHAR(64) NOT NULL,
+       email VARCHAR(254) NOT NULL,
+       expires_at BIGINT NOT NULL,
+       created_at BIGINT NOT NULL,
+       PRIMARY KEY (token_hash),
+       KEY idx_admin_sessions_email (email)
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`
+  )
+  await legacyConn.execute('INSERT INTO admin_users (email, password_hash) VALUES (?, ?)', [
+    legacyEmail,
+    legacyHash,
+  ])
+
+  const migrationSql = readFileSync(
+    resolve(process.cwd(), 'mysql/migrate_admin_management.sql'),
+    'utf8'
+  )
+  let migrationError = ''
+  try {
+    await legacyConn.query(migrationSql)
+  } catch (e) {
+    migrationError = note(e)
+  }
+  const [legacyCols] = await legacyConn.query(
+    `SELECT column_name AS name FROM information_schema.columns
+     WHERE table_schema = DATABASE() AND table_name = 'admin_users'`
+  )
+  const legacyColsPresent = new Set(legacyCols.map((row) => row.name))
+  const [legacyRow] = await legacyConn.execute(
+    'SELECT email, password_hash, role, is_active, must_change_password, full_name, username FROM admin_users WHERE email = ?',
+    [legacyEmail]
+  )
+  add(
+    'migration adds admin management columns and keeps existing admins as admin',
+    !migrationError &&
+      ['role', 'is_active', 'must_change_password', 'last_login_at', 'full_name', 'username'].every(
+        (name) => legacyColsPresent.has(name)
+      ) &&
+      legacyRow.length === 1 &&
+      legacyRow[0].role === 'admin' &&
+      Number(legacyRow[0].is_active) === 1 &&
+      Number(legacyRow[0].must_change_password) === 0 &&
+      legacyRow[0].username === null &&
+      legacyRow[0].full_name === '',
+    migrationError || `role=${legacyRow[0]?.role}`
+  )
+  add(
+    'migration preserves the existing password hash',
+    legacyRow.length === 1 && legacyRow[0].password_hash === legacyHash,
+    legacyRow.length === 1 ? 'hash unchanged' : 'row missing'
+  )
+
+  let reapplyError = ''
+  try {
+    await legacyConn.query(migrationSql)
+  } catch (e) {
+    reapplyError = note(e)
+  }
+  add('migration is safe to apply more than once', !reapplyError, reapplyError)
+
+  const provEmail = 'provisioned-super@example.com'
+  const provPassword = randomBytes(16).toString('base64')
+  const provUsername = 'prov.super'
+  const provEnv = {
+    MYSQL_DATABASE: migrationDb,
+    CHO_SUPERADMIN_EMAIL: provEmail,
+    CHO_SUPERADMIN_PASSWORD: provPassword,
+    CHO_SUPERADMIN_FULL_NAME: 'Provisioned Super Admin',
+    CHO_SUPERADMIN_USERNAME: provUsername,
+  }
+  let provRun = runScript('scripts/provision-superadmin.mjs', provEnv)
+  const [provRows] = await legacyConn.execute(
+    'SELECT email, role, is_active, password_hash, username, full_name FROM admin_users WHERE email = ?',
+    [provEmail]
+  )
+  add(
+    'provision-superadmin creates an active superadmin with a scrypt hash',
+    provRun.status === 0 &&
+      provRows.length === 1 &&
+      provRows[0].role === 'superadmin' &&
+      Number(provRows[0].is_active) === 1 &&
+      /^scrypt\$/.test(provRows[0].password_hash) &&
+      provRows[0].username === provUsername &&
+      provRows[0].full_name === 'Provisioned Super Admin',
+    `exit=${provRun.status} rows=${provRows.length}`
+  )
+  add(
+    'provisioning never prints the password or hash',
+    !provRun.stdout.includes(provPassword) &&
+      !provRun.stderr.includes(provPassword) &&
+      !/scrypt\$/.test(provRun.stdout + provRun.stderr),
+    'output redacted'
+  )
+
+  const provHash = provRows[0]?.password_hash
+  provRun = runScript('scripts/provision-superadmin.mjs', provEnv)
+  const [provCountAfterRerun] = await legacyConn.execute(
+    "SELECT COUNT(*) AS c FROM admin_users WHERE role = 'superadmin'"
+  )
+  const [provRowsAfterRerun] = await legacyConn.execute(
+    'SELECT password_hash FROM admin_users WHERE email = ?',
+    [provEmail]
+  )
+  add(
+    'provisioning is idempotent (no duplicate superadmin, password unchanged)',
+    provRun.status === 0 &&
+      Number(provCountAfterRerun[0].c) === 1 &&
+      provRowsAfterRerun[0]?.password_hash === provHash,
+    `exit=${provRun.status} superadmins=${provCountAfterRerun[0].c}`
+  )
+
+  provRun = runScript('scripts/provision-superadmin.mjs', {
+    ...provEnv,
+    CHO_SUPERADMIN_EMAIL: 'second-super@example.com',
+    CHO_SUPERADMIN_USERNAME: 'second.super',
+  })
+  const [provCountAfterRefusal] = await legacyConn.execute(
+    "SELECT COUNT(*) AS c FROM admin_users WHERE role = 'superadmin'"
+  )
+  add(
+    'provisioning refuses a second superadmin without explicit authorization',
+    provRun.status !== 0 && Number(provCountAfterRefusal[0].c) === 1,
+    `exit=${provRun.status} superadmins=${provCountAfterRefusal[0].c}`
+  )
+
+  provRun = runScript('scripts/provision-superadmin.mjs', {
+    ...provEnv,
+    CHO_SUPERADMIN_EMAIL: 'second-super@example.com',
+    CHO_SUPERADMIN_USERNAME: 'second.super',
+    CHO_SUPERADMIN_ALLOW_ADDITIONAL: 'true',
+  })
+  const [provCountAfterAdditional] = await legacyConn.execute(
+    "SELECT COUNT(*) AS c FROM admin_users WHERE role = 'superadmin'"
+  )
+  add(
+    'provisioning can add another superadmin with explicit authorization',
+    provRun.status === 0 && Number(provCountAfterAdditional[0].c) === 2,
+    `exit=${provRun.status} superadmins=${provCountAfterAdditional[0].c}`
+  )
+
+  await legacyConn.execute(
+    'INSERT INTO admin_sessions (token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?)',
+    [randomBytes(32).toString('hex'), provEmail, Math.floor(Date.now() / 1000) + 3600, Math.floor(Date.now() / 1000)]
+  )
+  provRun = runScript('scripts/provision-superadmin.mjs', {
+    ...provEnv,
+    CHO_SUPERADMIN_RESET_PASSWORD: 'true',
+  })
+  const [provRowsAfterReset] = await legacyConn.execute(
+    'SELECT password_hash FROM admin_users WHERE email = ?',
+    [provEmail]
+  )
+  const [provSessionsAfterReset] = await legacyConn.execute(
+    'SELECT COUNT(*) AS c FROM admin_sessions WHERE email = ?',
+    [provEmail]
+  )
+  add(
+    'provisioning can rotate a password and revokes existing sessions',
+    provRun.status === 0 &&
+      provRowsAfterReset[0]?.password_hash !== provHash &&
+      Number(provSessionsAfterReset[0].c) === 0,
+    `exit=${provRun.status} sessions=${provSessionsAfterReset[0].c}`
+  )
+
+  const legacySeedEmail = 'legacy-seeded@example.com'
+  const legacySeedRun = runScript('scripts/seed-admin.mjs', {
+    MYSQL_DATABASE: migrationDb,
+    CHO_ADMIN_EMAIL: legacySeedEmail,
+    CHO_ADMIN_PASSWORD: randomBytes(16).toString('base64'),
+    CHO_ADMIN_USERNAME: 'legacy.seed',
+  })
+  const [legacySeedRows] = await legacyConn.execute(
+    'SELECT role FROM admin_users WHERE email = ?',
+    [legacySeedEmail]
+  )
+  add(
+    'seed-admin only creates regular admins (never superadmins)',
+    legacySeedRun.status === 0 && legacySeedRows[0]?.role === 'admin',
+    `exit=${legacySeedRun.status} role=${legacySeedRows[0]?.role}`
+  )
+
+  // ---------- 2d. superadmin promotion of an existing administrator ----------
+  const promotePassword = 'Promote-Password-123'
+  const seededPassword = 'Seeded-Password-123'
+  const promoteEnv = (targetEmail, extra = {}) => ({
+    ...provEnv,
+    CHO_SUPERADMIN_EMAIL: targetEmail,
+    CHO_SUPERADMIN_PASSWORD: promotePassword,
+    CHO_SUPERADMIN_FULL_NAME: '',
+    CHO_SUPERADMIN_USERNAME: '',
+    CHO_SUPERADMIN_PROMOTE_EXISTING: 'true',
+    CHO_SUPERADMIN_ALLOW_ADDITIONAL: 'true',
+    ...extra,
+  })
+  const seedPromotionTarget = async (targetEmail, { active, mustChange, password, sessions }) => {
+    await legacyConn.execute(
+      `INSERT INTO admin_users
+         (email, password_hash, full_name, username, role, is_active, must_change_password)
+       VALUES (?, ?, '', NULL, 'admin', ?, ?)`,
+      [targetEmail, hashPassword(password), active ? 1 : 0, mustChange ? 1 : 0]
+    )
+    for (let i = 0; i < sessions; i += 1) {
+      await legacyConn.execute(
+        'INSERT INTO admin_sessions (token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?)',
+        [randomBytes(32).toString('hex'), targetEmail, Math.floor(Date.now() / 1000) + 3600, Math.floor(Date.now() / 1000)]
+      )
+    }
+  }
+  const promotionRow = async (targetEmail) =>
+    (await legacyConn.execute(
+      'SELECT role, is_active, must_change_password, password_hash FROM admin_users WHERE email = ?',
+      [targetEmail]
+    ))[0][0]
+  const sessionCount = async (targetEmail) =>
+    Number((await legacyConn.execute(
+      'SELECT COUNT(*) AS c FROM admin_sessions WHERE email = ?',
+      [targetEmail]
+    ))[0][0].c)
+  const lastAuditFor = async (targetEmail) =>
+    (await legacyConn.execute(
+      'SELECT action, details FROM admin_audit_log WHERE target_email = ? ORDER BY id DESC LIMIT 1',
+      [targetEmail]
+    ))[0][0]
+
+  // (1) the promotion flag stays mandatory
+  const activeEmail = 'promote-active@example.com'
+  await seedPromotionTarget(activeEmail, { active: true, mustChange: false, password: seededPassword, sessions: 1 })
+  const activeBefore = await promotionRow(activeEmail)
+  let promoRun = runScript('scripts/provision-superadmin.mjs', {
+    ...promoteEnv(activeEmail),
+    CHO_SUPERADMIN_PROMOTE_EXISTING: '',
+  })
+  const activeAfterRefusal = await promotionRow(activeEmail)
+  add(
+    'promotion still requires CHO_SUPERADMIN_PROMOTE_EXISTING=true',
+    promoRun.status !== 0 &&
+      activeAfterRefusal.role === 'admin' &&
+      Number(activeAfterRefusal.is_active) === 1 &&
+      activeAfterRefusal.password_hash === activeBefore.password_hash,
+    `exit=${promoRun.status} role=${activeAfterRefusal.role}`
+  )
+
+  // (2) active admin promotion succeeds and forces a password change
+  promoRun = runScript('scripts/provision-superadmin.mjs', promoteEnv(activeEmail))
+  const activeAfter = await promotionRow(activeEmail)
+  const activeAudit = await lastAuditFor(activeEmail)
+  add(
+    'active admin promotion succeeds (role + active + forced change + sessions revoked)',
+    promoRun.status === 0 &&
+      activeAfter.role === 'superadmin' &&
+      Number(activeAfter.is_active) === 1 &&
+      Number(activeAfter.must_change_password) === 1 &&
+      (await sessionCount(activeEmail)) === 0,
+    `exit=${promoRun.status} role=${activeAfter.role} active=${activeAfter.is_active} mustChange=${activeAfter.must_change_password}`
+  )
+  add(
+    'promotion replaces the password: old fails, new verifies',
+    !verifyPassword(seededPassword, activeAfter.password_hash) &&
+      verifyPassword(promotePassword, activeAfter.password_hash),
+    `old=${verifyPassword(seededPassword, activeAfter.password_hash)} new=${verifyPassword(promotePassword, activeAfter.password_hash)}`
+  )
+  add(
+    'promotion audit records the pre-operation state and actions',
+    activeAudit?.action === 'superadmin.promoted' &&
+      /previous_role=admin/.test(activeAudit?.details || '') &&
+      /previous_active=1/.test(activeAudit?.details || '') &&
+      /password_replaced=true/.test(activeAudit?.details || '') &&
+      /must_change_password_required=true/.test(activeAudit?.details || '') &&
+      /sessions_revoked=1/.test(activeAudit?.details || '') &&
+      /reactivate_authorized=false/.test(activeAudit?.details || ''),
+    activeAudit?.details
+  )
+
+  // (3) an inactive admin cannot be promoted without the reactivation flag
+  const inactiveEmail = 'promote-inactive@example.com'
+  await seedPromotionTarget(inactiveEmail, { active: false, mustChange: true, password: seededPassword, sessions: 1 })
+  const inactiveBefore = await promotionRow(inactiveEmail)
+  promoRun = runScript('scripts/provision-superadmin.mjs', {
+    ...promoteEnv(inactiveEmail),
+    CHO_SUPERADMIN_REACTIVATE: '',
+  })
+  const inactiveAfterRefusal = await promotionRow(inactiveEmail)
+  add(
+    'inactive admin promotion without CHO_SUPERADMIN_REACTIVATE=true is refused',
+    promoRun.status !== 0 &&
+      /CHO_SUPERADMIN_REACTIVATE=true/.test(`${promoRun.stdout}${promoRun.stderr}`),
+    `exit=${promoRun.status} msg=${note(`${promoRun.stdout}${promoRun.stderr}`)}`
+  )
+  add(
+    'the refused promotion modified nothing',
+    inactiveAfterRefusal.role === 'admin' &&
+      Number(inactiveAfterRefusal.is_active) === 0 &&
+      Number(inactiveAfterRefusal.must_change_password) === 1 &&
+      inactiveAfterRefusal.password_hash === inactiveBefore.password_hash &&
+      (await sessionCount(inactiveEmail)) === 1,
+    `role=${inactiveAfterRefusal.role} active=${inactiveAfterRefusal.is_active} sessions=${await sessionCount(inactiveEmail)}`
+  )
+
+  // (4) both flags: the reactivation is explicit and audited
+  promoRun = runScript('scripts/provision-superadmin.mjs', {
+    ...promoteEnv(inactiveEmail),
+    CHO_SUPERADMIN_REACTIVATE: 'true',
+  })
+  const inactiveAfter = await promotionRow(inactiveEmail)
+  const inactiveAudit = await lastAuditFor(inactiveEmail)
+  add(
+    'inactive admin promotion succeeds with both flags',
+    promoRun.status === 0 &&
+      inactiveAfter.role === 'superadmin' &&
+      Number(inactiveAfter.is_active) === 1 &&
+      Number(inactiveAfter.must_change_password) === 1 &&
+      (await sessionCount(inactiveEmail)) === 0,
+    `exit=${promoRun.status} role=${inactiveAfter.role} active=${inactiveAfter.is_active}`
+  )
+  add(
+    'the reactivation is recorded in the audit trail',
+    /previous_active=0/.test(inactiveAudit?.details || '') &&
+      /reactivate_authorized=true/.test(inactiveAudit?.details || '') &&
+      /password_replaced=true/.test(inactiveAudit?.details || ''),
+    inactiveAudit?.details
+  )
+
+  // (5) an audit failure rolls the whole promotion back
+  const auditFailEmail = 'promote-auditfail@example.com'
+  await seedPromotionTarget(auditFailEmail, { active: true, mustChange: false, password: seededPassword, sessions: 1 })
+  const auditFailBefore = await promotionRow(auditFailEmail)
+  await legacyConn.query(
+    "CREATE TRIGGER e2e_fail_audit BEFORE INSERT ON admin_audit_log FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'audit forced failure'"
+  )
+  try {
+    promoRun = runScript('scripts/provision-superadmin.mjs', promoteEnv(auditFailEmail))
+  } finally {
+    await legacyConn.query('DROP TRIGGER IF EXISTS e2e_fail_audit')
+  }
+  const auditFailAfter = await promotionRow(auditFailEmail)
+  add(
+    'a failed audit insert rolls the promotion back completely',
+    promoRun.status !== 0 &&
+      auditFailAfter.role === 'admin' &&
+      Number(auditFailAfter.is_active) === 1 &&
+      Number(auditFailAfter.must_change_password) === 0 &&
+      auditFailAfter.password_hash === auditFailBefore.password_hash &&
+      verifyPassword(seededPassword, auditFailAfter.password_hash) &&
+      (await sessionCount(auditFailEmail)) === 1,
+    `exit=${promoRun.status} role=${auditFailAfter.role} hashSame=${auditFailAfter.password_hash === auditFailBefore.password_hash}`
+  )
+
+  await legacyConn.end()
+  await conn.query(`DROP DATABASE IF EXISTS ${migrationDb}`)
 
   // ---------- 3. start the app ----------
   server = spawn(
@@ -355,7 +742,11 @@ async function main() {
 
   res = await fetch(`${BASE}/api/admin/me`, { headers: auth })
   const me = await res.json().catch(() => ({}))
-  add('GET /api/admin/me -> 200 + own email', res.status === 200 && me.email === adminEmail, `status=${res.status}`)
+  add(
+    'GET /api/admin/me -> 200 + own email + role',
+    res.status === 200 && me.email === adminEmail && me.role === 'superadmin' && me.mustChangePassword === false,
+    `status=${res.status} role=${me.role}`
+  )
 
   res = await fetch(`${BASE}/api/admin/login`, {
     method: 'POST',
@@ -377,6 +768,517 @@ async function main() {
     'previous seed password is rejected after re-seeding',
     res.status === 401,
     `status=${res.status}`
+  )
+
+  // ---------- 6b. admin account management ----------
+  const staffEmail = 'e2e-staff@example.com'
+  const staffUsername = 'e2e.staff'
+  const staffUsername2 = 'e2e.staff2'
+  const staffFullName = 'E2E Staff Member'
+  const staffPassword = 'Staff-Initial-Password-123'
+  const staffChangedPassword = 'Staff-Changed-Password-123'
+  const otherEmail = 'e2e-other@example.com'
+  const otherUsername = 'e2e.other'
+
+  res = await fetch(`${BASE}/api/admin/users`, { headers: auth })
+  const usersJson = await res.json().catch(() => ({}))
+  add(
+    'GET /api/admin/users (superadmin) -> 200 + account list without hashes',
+    res.status === 200 && Array.isArray(usersJson.users) &&
+      usersJson.users.some((u) => u.email === adminEmail && u.role === 'superadmin') &&
+      !JSON.stringify(usersJson).includes('password_hash'),
+    `status=${res.status} users=${Array.isArray(usersJson.users) ? usersJson.users.length : 'n/a'}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/users`, { headers: { 'X-Forwarded-For': '198.51.100.60' } })
+  add('GET /api/admin/users without session -> 401', res.status === 401, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users`, {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: staffFullName,
+      username: staffUsername,
+      email: staffEmail,
+      password: staffPassword,
+      confirm_password: staffPassword,
+      role: 'superadmin',
+    }),
+  })
+  add(
+    'POST /api/admin/users rejects a client-supplied superadmin role -> 400',
+    res.status === 400,
+    `status=${res.status}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/users`, {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: staffFullName,
+      username: staffUsername,
+      email: staffEmail,
+      password: staffPassword,
+      confirm_password: `${staffPassword}-different`,
+    }),
+  })
+  add('POST /api/admin/users rejects mismatched passwords -> 400', res.status === 400, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users`, {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: staffFullName,
+      username: staffUsername,
+      email: staffEmail,
+      password: 'short',
+      confirm_password: 'short',
+    }),
+  })
+  add('POST /api/admin/users rejects a short password -> 400', res.status === 400, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users`, {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: staffFullName,
+      username: 'Bad Name!',
+      email: staffEmail,
+      password: staffPassword,
+      confirm_password: staffPassword,
+    }),
+  })
+  add('POST /api/admin/users rejects an invalid username -> 400', res.status === 400, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users`, {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: staffFullName,
+      username: staffUsername,
+      email: staffEmail,
+      password: staffPassword,
+      confirm_password: staffPassword,
+    }),
+  })
+  const createdJson = await res.json().catch(() => ({}))
+  add(
+    'POST /api/admin/users -> 201 + ADMIN role, no temp password or hash',
+    res.status === 201 && createdJson.user?.email === staffEmail &&
+      createdJson.user?.role === 'admin' &&
+      createdJson.user?.fullName === staffFullName &&
+      createdJson.user?.username === staffUsername &&
+      createdJson.temporaryPassword === undefined &&
+      !JSON.stringify(createdJson).includes('password_hash'),
+    `status=${res.status} role=${createdJson.user?.role}`
+  )
+
+  const [staffHashRow] = await conn.execute(
+    'SELECT password_hash, role, is_active FROM admin_users WHERE email = ?',
+    [staffEmail]
+  )
+  add(
+    'new admin password is stored as a scrypt hash, never plaintext',
+    staffHashRow.length === 1 &&
+      /^scrypt\$/.test(staffHashRow[0].password_hash) &&
+      staffHashRow[0].password_hash !== staffPassword &&
+      staffHashRow[0].role === 'admin' &&
+      Number(staffHashRow[0].is_active) === 1,
+    staffHashRow.length === 1 ? 'hashed' : 'row missing'
+  )
+
+  res = await fetch(`${BASE}/api/admin/users`, {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: 'Duplicate Email',
+      username: 'e2e.dupe.email',
+      email: staffEmail,
+      password: staffPassword,
+      confirm_password: staffPassword,
+    }),
+  })
+  add('duplicate email rejected -> 409', res.status === 409, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users`, {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: 'Duplicate Username',
+      username: staffUsername,
+      email: 'e2e-dupe-username@example.com',
+      password: staffPassword,
+      confirm_password: staffPassword,
+    }),
+  })
+  add('duplicate username rejected -> 409', res.status === 409, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.50', 'X-Forwarded-Proto': 'https' },
+    body: JSON.stringify({ username: staffUsername, password: staffPassword }),
+  })
+  const staffLoginJson = await res.json().catch(() => ({}))
+  const { token: staffToken } = cookieOf(res)
+  const staffAuth = { Cookie: `cho_admin_session=${staffToken}`, 'X-Forwarded-For': '198.51.100.50' }
+  add(
+    'new admin can log in by username -> 200',
+    res.status === 200 && staffLoginJson.ok === true && staffLoginJson.role === 'admin' &&
+      staffLoginJson.mustChangePassword === false && Boolean(staffToken),
+    `status=${res.status} mustChange=${staffLoginJson.mustChangePassword}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.61', 'X-Forwarded-Proto': 'https' },
+    body: JSON.stringify({ email: staffEmail, password: staffPassword }),
+  })
+  add('new admin can log in by email -> 200', res.status === 200, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users`, { headers: staffAuth })
+  add('regular admin cannot list accounts -> 403', res.status === 403, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users`, {
+    method: 'POST',
+    headers: { ...staffAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: 'Forbidden',
+      username: 'forbidden.admin',
+      email: 'forbidden@example.com',
+      password: staffPassword,
+      confirm_password: staffPassword,
+    }),
+  })
+  add('regular admin cannot create accounts -> 403', res.status === 403, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(adminEmail)}`, {
+    method: 'PATCH',
+    headers: { ...staffAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ is_active: false }),
+  })
+  add('regular admin cannot deactivate accounts -> 403', res.status === 403, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(adminEmail)}/reset-password`, {
+    method: 'POST',
+    headers: staffAuth,
+  })
+  add('regular admin cannot reset passwords -> 403', res.status === 403, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/audit-logs`, { headers: staffAuth })
+  add('regular admin cannot read audit logs -> 403', res.status === 403, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(staffEmail)}`, {
+    method: 'PATCH',
+    headers: { ...staffAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role: 'superadmin' }),
+  })
+  add(
+    'regular admin cannot change roles through direct API -> 403',
+    res.status === 403,
+    `status=${res.status}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(staffEmail)}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role: 'superadmin' }),
+  })
+  add(
+    'superadmin cannot change roles through account management -> 400',
+    res.status === 400,
+    `status=${res.status}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(staffEmail)}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ full_name: 'E2E Staff Updated', username: staffUsername2 }),
+  })
+  const editedStaff = await res.json().catch(() => ({}))
+  add(
+    'PATCH permitted account fields -> 200',
+    res.status === 200 && editedStaff.user?.fullName === 'E2E Staff Updated' &&
+      editedStaff.user?.username === staffUsername2,
+    `status=${res.status} username=${editedStaff.user?.username}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/users`, {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: 'Other Admin',
+      username: otherUsername,
+      email: otherEmail,
+      password: staffPassword,
+      confirm_password: staffPassword,
+    }),
+  })
+  add('second admin created for uniqueness checks -> 201', res.status === 201, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(staffEmail)}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: otherUsername }),
+  })
+  add('duplicate username rejected during editing -> 409', res.status === 409, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(staffEmail)}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'Bad Name!' }),
+  })
+  add('invalid username rejected during editing -> 400', res.status === 400, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.62', 'X-Forwarded-Proto': 'https' },
+    body: JSON.stringify({ username: staffUsername2, password: staffPassword }),
+  })
+  add('admin can log in with the edited username -> 200', res.status === 200, `status=${res.status}`)
+
+  const [appointmentsBeforeDeactivate] = await conn.execute('SELECT COUNT(*) AS c FROM appointments')
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(staffEmail)}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ is_active: false }),
+  })
+  const deactivated = await res.json().catch(() => ({}))
+  const [appointmentsAfterDeactivate] = await conn.execute('SELECT COUNT(*) AS c FROM appointments')
+  add(
+    'PATCH is_active=false deactivates the admin',
+    res.status === 200 && deactivated.user?.isActive === false,
+    `status=${res.status} active=${deactivated.user?.isActive}`
+  )
+  add(
+    'deactivating an admin does not change appointment records',
+    Number(appointmentsBeforeDeactivate[0].c) === Number(appointmentsAfterDeactivate[0].c),
+    `before=${appointmentsBeforeDeactivate[0].c} after=${appointmentsAfterDeactivate[0].c}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/me`, { headers: staffAuth })
+  add('deactivation revokes the admin existing session -> 401', res.status === 401, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.53', 'X-Forwarded-Proto': 'https' },
+    body: JSON.stringify({ email: staffEmail, password: staffPassword }),
+  })
+  add('deactivated admin cannot log in -> 401', res.status === 401, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(staffEmail)}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ is_active: true }),
+  })
+  const reactivated = await res.json().catch(() => ({}))
+  add(
+    'PATCH is_active=true reactivates the admin',
+    res.status === 200 && reactivated.user?.isActive === true,
+    `status=${res.status} active=${reactivated.user?.isActive}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.54', 'X-Forwarded-Proto': 'https' },
+    body: JSON.stringify({ email: staffEmail, password: staffPassword }),
+  })
+  const { token: staffTokenAfterReactivate } = cookieOf(res)
+  const staffAuthAfterReactivate = {
+    Cookie: `cho_admin_session=${staffTokenAfterReactivate}`,
+    'X-Forwarded-For': '198.51.100.54',
+  }
+  add('reactivated admin can log in again', res.status === 200, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(adminEmail)}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ is_active: false }),
+  })
+  add('superadmin cannot deactivate own account -> 400', res.status === 400, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(adminEmail)}/reset-password`, {
+    method: 'POST',
+    headers: auth,
+  })
+  add(
+    'superadmin cannot reset own password from account management -> 400',
+    res.status === 400,
+    `status=${res.status}`
+  )
+
+  const secondSuperEmail = 'e2e-second-super@example.com'
+  const secondSuperPassword = randomBytes(16).toString('base64')
+  await conn.execute(
+    "INSERT INTO admin_users (email, password_hash, full_name, username, role) VALUES (?, ?, ?, ?, 'superadmin')",
+    [secondSuperEmail, hashPassword(secondSuperPassword), 'Second Super Admin', 'e2e.super2']
+  )
+  res = await fetch(`${BASE}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.63', 'X-Forwarded-Proto': 'https' },
+    body: JSON.stringify({ email: secondSuperEmail, password: secondSuperPassword }),
+  })
+  const { token: secondSuperToken } = cookieOf(res)
+  const secondSuperAuth = {
+    Cookie: `cho_admin_session=${secondSuperToken}`,
+    'X-Forwarded-For': '198.51.100.63',
+  }
+  add('second superadmin can log in', res.status === 200, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(secondSuperEmail)}`, {
+    method: 'PATCH',
+    headers: { ...secondSuperAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ is_active: false }),
+  })
+  add(
+    'superadmin cannot deactivate own account (last-active guard) -> 400',
+    res.status === 400,
+    `status=${res.status}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(secondSuperEmail)}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ is_active: false }),
+  })
+  add(
+    'another superadmin can deactivate a non-last superadmin -> 200',
+    res.status === 200,
+    `status=${res.status}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(adminEmail)}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ is_active: false }),
+  })
+  add(
+    'the remaining active superadmin cannot be deactivated -> 400',
+    res.status === 400,
+    `status=${res.status}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/users/${encodeURIComponent(staffEmail)}/reset-password`, {
+    method: 'POST',
+    headers: auth,
+  })
+  const resetJson = await res.json().catch(() => ({}))
+  const staffTemp2 = resetJson.temporaryPassword
+  add(
+    'reset admin password -> 200 + one-time temporary password',
+    res.status === 200 && typeof staffTemp2 === 'string' && staffTemp2.length >= 12 &&
+      resetJson.user?.mustChangePassword === true,
+    `status=${res.status} tempLen=${typeof staffTemp2 === 'string' ? staffTemp2.length : 0}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/me`, { headers: staffAuthAfterReactivate })
+  add('password reset revokes the admin existing sessions -> 401', res.status === 401, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.52', 'X-Forwarded-Proto': 'https' },
+    body: JSON.stringify({ email: staffEmail, password: staffPassword }),
+  })
+  add('old password is rejected after reset -> 401', res.status === 401, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.52', 'X-Forwarded-Proto': 'https' },
+    body: JSON.stringify({ email: staffEmail, password: staffTemp2 }),
+  })
+  const staffLogin2 = await res.json().catch(() => ({}))
+  const { token: staffTokenTemp } = cookieOf(res)
+  const staffAuthTemp = {
+    Cookie: `cho_admin_session=${staffTokenTemp}`,
+    'X-Forwarded-For': '198.51.100.52',
+  }
+  add(
+    'admin can log in with the reset temporary password',
+    res.status === 200 && staffLogin2.mustChangePassword === true && Boolean(staffTokenTemp),
+    `status=${res.status} mustChange=${staffLogin2.mustChangePassword}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/change-password`, {
+    method: 'POST',
+    headers: { ...staffAuthTemp, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ current_password: staffTemp2, new_password: staffChangedPassword }),
+  })
+  const { token: staffTokenFinal } = cookieOf(res)
+  const staffAuthFinal = {
+    Cookie: `cho_admin_session=${staffTokenFinal}`,
+    'X-Forwarded-For': '198.51.100.52',
+  }
+  add('admin can change the temporary password -> 200', res.status === 200, `status=${res.status}`)
+
+  res = await fetch(`${BASE}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.64', 'X-Forwarded-Proto': 'https' },
+    body: JSON.stringify({ email: staffEmail, password: staffChangedPassword }),
+  })
+  const staffFinalLogin = await res.json().catch(() => ({}))
+  add(
+    'admin can log in with the new password and forced change is cleared',
+    res.status === 200 && staffFinalLogin.mustChangePassword === false,
+    `status=${res.status} mustChange=${staffFinalLogin.mustChangePassword}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/users`, { headers: staffAuthFinal })
+  add(
+    'regular admin still cannot manage accounts after password change -> 403',
+    res.status === 403,
+    `status=${res.status}`
+  )
+
+  res = await fetch(`${BASE}/api/admin/audit-logs?limit=100`, { headers: auth })
+  const auditJson = await res.json().catch(() => ({}))
+  add(
+    'GET /api/admin/audit-logs (superadmin) -> 200 + entries',
+    res.status === 200 && Array.isArray(auditJson.entries) && Number(auditJson.total) >= 1 &&
+      !JSON.stringify(auditJson).includes('password_hash'),
+    `status=${res.status} total=${auditJson.total}`
+  )
+
+  const [auditRows] = await conn.execute(
+    'SELECT action, details FROM admin_audit_log WHERE target_email = ? OR actor_email = ?',
+    [staffEmail, adminEmail]
+  )
+  const auditActions = new Set(auditRows.map((row) => row.action))
+  add(
+    'admin audit log records create/edit/reset/deactivate/reactivate actions',
+    auditActions.has('admin.created') &&
+      auditActions.has('admin.updated') &&
+      auditActions.has('admin.password_reset') &&
+      auditActions.has('admin.deactivated') &&
+      auditActions.has('admin.reactivated'),
+    `actions=${[...auditActions].join(',')}`
+  )
+
+  const auditText = auditRows.map((row) => row.details || '').join(' ')
+  add(
+    'audit records never contain passwords, temporary passwords or hashes',
+    !auditText.includes(staffPassword) &&
+      !auditText.includes(staffTemp2) &&
+      !auditText.includes(staffChangedPassword) &&
+      !auditText.includes('scrypt$'),
+    'no secrets in details'
+  )
+  add(
+    'server logs never contain admin passwords',
+    !serverLog.includes(staffPassword) &&
+      !serverLog.includes(staffTemp2) &&
+      !serverLog.includes(staffChangedPassword),
+    'no secrets in server output'
+  )
+
+  res = await fetch(`${BASE}/api/admin/users`, { headers: auth })
+  const finalUsers = await res.json().catch(() => ({}))
+  const staffFinal = (finalUsers.users || []).find((u) => u.email === staffEmail)
+  add(
+    'admin list exposes full name/username but no secrets',
+    res.status === 200 &&
+      staffFinal?.fullName === 'E2E Staff Updated' &&
+      staffFinal?.username === staffUsername2 &&
+      !JSON.stringify(finalUsers).includes('password_hash'),
+    `status=${res.status} name=${staffFinal?.fullName} username=${staffFinal?.username}`
   )
 
   res = await fetch(`${BASE}/api/appointments?limit=50`, { headers: auth })
@@ -545,6 +1447,244 @@ async function main() {
 
   res = await fetch(`${BASE}/api/appointments/${percentCreated.id}`, { headers: auth })
   add('GET deleted appointment -> 404', res.status === 404, `status=${res.status}`)
+
+  // ---------- 9b. admin edit: capacity + blocked-date enforcement ----------
+  // Same holiday source as the app, parsed without relying on regex escaping.
+  const EDIT_HOLIDAYS = new Set(
+    readFileSync(resolve(process.cwd(), 'src/lib/dates/holidays.ts'), 'utf8')
+      .split("'")
+      .filter(
+        (part) =>
+          part.length === 10 && part[4] === '-' && part[7] === '-' && /^[0-9-]+$/.test(part)
+      )
+  )
+  const openDayAfter = (days) => {
+    const d = new Date()
+    d.setHours(0, 0, 0, 0)
+    d.setDate(d.getDate() + days)
+    for (let i = 0; i < 400; i++) {
+      const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+      const day = d.getDay()
+      if (day !== 0 && day !== 6 && !EDIT_HOLIDAYS.has(iso)) return iso
+      d.setDate(d.getDate() + 1)
+    }
+    throw new Error('no open lab date found')
+  }
+  const editDateA = openDayAfter(70)
+  const editDateB = openDayAfter(84)
+  const roomyDate = openDayAfter(112)
+  const blockedTarget = openDayAfter(98)
+  const restoreDate = openDayAfter(126)
+  const raceDate = openDayAfter(140)
+  const spareDate = openDayAfter(154)
+
+  const patchCapacity = async (body) => {
+    const r = await fetch(`${BASE}/api/admin/capacities`, {
+      method: 'PATCH',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return { status: r.status, json: await r.json().catch(() => ({})) }
+  }
+  const insertAppointment = async (date, tests, status) => {
+    const newId = randomUUID()
+    await conn.execute(
+      `INSERT INTO appointments
+        (id, patient_name, last_name, first_name, middle_name, birthdate, age, contact_number,
+         consultation_facility, yakap_registered, yakap_facility, selected_tests, appointment_date,
+         status, source, created_at)
+       VALUES (?, 'Edit, Seed', 'Edit', 'Seed', '', '1990-05-12', 36, '09171234567', ?, 0, NULL, ?, ?, ?, 'online', ?)`,
+      [newId, FACILITY, JSON.stringify(tests), date, status, new Date().toISOString()]
+    )
+    return newId
+  }
+  const postBookingOn = (date, tests) =>
+    fetch(`${BASE}/api/appointments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': `203.0.113.${Math.floor(Math.random() * 200) + 20}` },
+      body: JSON.stringify(booking({ appointment_date: date, selected_tests: tests })),
+    })
+  const editAppointment = async (id, body) => {
+    const r = await fetch(`${BASE}/api/appointments/${id}`, {
+      method: 'PUT',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return { status: r.status, json: await r.json().catch(() => ({})) }
+  }
+
+  let capSetup = await patchCapacity({
+    test_label: 'CBC',
+    max_online_capacity: 1,
+    max_walkin_capacity: 0,
+    date: editDateA,
+  })
+  add(
+    'setup: CBC capacity 1 saved for the edit test date',
+    capSetup.status === 200 && capSetup.json.test?.maxOnlineCapacity === 1,
+    `status=${capSetup.status} capacity=${capSetup.json.test?.maxOnlineCapacity}`
+  )
+
+  let fillRes = await postBookingOn(editDateA, ['CBC'])
+  add('setup: the edit test date is now full', fillRes.status === 201, `status=${fillRes.status}`)
+
+  const moverRes = await postBookingOn(editDateB, ['CBC'])
+  const mover = await moverRes.json().catch(() => ({}))
+  add(
+    'setup: mover appointment created on a different date',
+    moverRes.status === 201 && Boolean(mover.id),
+    `status=${moverRes.status}`
+  )
+
+  let editRes = await editAppointment(
+    mover.id,
+    booking({ appointment_date: editDateA, selected_tests: ['CBC'] })
+  )
+  add(
+    'admin edit into a full date -> 409 naming the test',
+    editRes.status === 409 && /full/i.test(editRes.json.error || '') && /CBC/.test(editRes.json.error || ''),
+    `status=${editRes.status} error=${editRes.json.error}`
+  )
+  const [moverAfterReject] = await conn.execute(
+    'SELECT appointment_date FROM appointments WHERE id = ?',
+    [mover.id]
+  )
+  add(
+    'rejected edit leaves the appointment on its original date',
+    moverAfterReject[0]?.appointment_date === editDateB,
+    `date=${moverAfterReject[0]?.appointment_date}`
+  )
+
+  await fetch(`${BASE}/api/admin/blocked-dates`, {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ date: blockedTarget, note: 'E2E edit block' }),
+  })
+  editRes = await editAppointment(
+    mover.id,
+    booking({ appointment_date: blockedTarget, selected_tests: ['CBC'] })
+  )
+  add(
+    'admin edit into a blocked date -> 409',
+    editRes.status === 409 && /blocked|E2E edit block/i.test(editRes.json.error || ''),
+    `status=${editRes.status} error=${editRes.json.error}`
+  )
+
+  await patchCapacity({
+    test_label: 'Urinalysis',
+    max_online_capacity: 1,
+    max_walkin_capacity: 0,
+    date: editDateB,
+  })
+  await postBookingOn(editDateB, ['Urinalysis'])
+  editRes = await editAppointment(
+    mover.id,
+    booking({ appointment_date: editDateB, selected_tests: ['CBC', 'Urinalysis'] })
+  )
+  add(
+    'admin edit that adds a full test -> 409 naming that test',
+    editRes.status === 409 && /Urinalysis/.test(editRes.json.error || ''),
+    `status=${editRes.status} error=${editRes.json.error}`
+  )
+
+  editRes = await editAppointment(
+    mover.id,
+    booking({ appointment_date: editDateB, selected_tests: ['CBC'], first_name: 'Renamed' })
+  )
+  add(
+    'patient-information edit (same date and tests) is still allowed',
+    editRes.status === 200,
+    `status=${editRes.status} error=${editRes.json.error || ''}`
+  )
+
+  editRes = await editAppointment(
+    mover.id,
+    booking({ appointment_date: roomyDate, selected_tests: ['CBC'] })
+  )
+  const [moverMoved] = await conn.execute(
+    'SELECT appointment_date FROM appointments WHERE id = ?',
+    [mover.id]
+  )
+  add(
+    'admin edit into a date with free capacity -> 200 and persisted',
+    editRes.status === 200 && moverMoved[0]?.appointment_date === roomyDate,
+    `status=${editRes.status} date=${moverMoved[0]?.appointment_date}`
+  )
+
+  // Restore must re-check capacity: a cancelled row on a full date cannot come back.
+  await patchCapacity({
+    test_label: 'CBC',
+    max_online_capacity: 1,
+    max_walkin_capacity: 0,
+    date: restoreDate,
+  })
+  await postBookingOn(restoreDate, ['CBC'])
+  const cancelledId = await insertAppointment(restoreDate, ['CBC'], 'cancelled')
+  let statusRes = await fetch(`${BASE}/api/appointments/${cancelledId}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'confirmed' }),
+  })
+  let statusJson = await statusRes.json().catch(() => ({}))
+  add(
+    'restoring a cancelled appointment on a full date -> 409',
+    statusRes.status === 409 && /full/i.test(statusJson.error || ''),
+    `status=${statusRes.status} error=${statusJson.error}`
+  )
+
+  const [restoreRow] = await conn.execute('SELECT status FROM appointments WHERE id = ?', [cancelledId])
+  add(
+    'rejected restore leaves the appointment cancelled',
+    restoreRow[0]?.status === 'cancelled',
+    `status=${restoreRow[0]?.status}`
+  )
+
+  const [filler] = await conn.execute(
+    "SELECT id FROM appointments WHERE appointment_date = ? AND status <> 'cancelled' LIMIT 1",
+    [restoreDate]
+  )
+  await fetch(`${BASE}/api/appointments/${filler[0].id}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'cancelled' }),
+  })
+  statusRes = await fetch(`${BASE}/api/appointments/${cancelledId}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'confirmed' }),
+  })
+  statusJson = await statusRes.json().catch(() => ({}))
+  add(
+    'restore succeeds once the slot is free again',
+    statusRes.status === 200,
+    `status=${statusRes.status} error=${statusJson.error || ''}`
+  )
+
+  // Concurrent admin edits into the same last slot: exactly one may win.
+  await patchCapacity({
+    test_label: 'CBC',
+    max_online_capacity: 2,
+    max_walkin_capacity: 0,
+    date: raceDate,
+  })
+  await postBookingOn(raceDate, ['CBC'])
+  const racerA = await (await postBookingOn(spareDate, ['CBC'])).json().catch(() => ({}))
+  const racerB = await (await postBookingOn(spareDate, ['CBC'])).json().catch(() => ({}))
+  const raceResults = await Promise.all([
+    editAppointment(racerA.id, booking({ appointment_date: raceDate, selected_tests: ['CBC'] })),
+    editAppointment(racerB.id, booking({ appointment_date: raceDate, selected_tests: ['CBC'] })),
+  ])
+  const raceOk = raceResults.filter((r) => r.status === 200).length
+  const raceRejected = raceResults.filter((r) => r.status === 409).length
+  const [raceRows] = await conn.execute(
+    "SELECT COUNT(*) AS c FROM appointments WHERE appointment_date = ? AND status <> 'cancelled'",
+    [raceDate]
+  )
+  add(
+    'concurrent admin edits never exceed the last online slot',
+    raceOk === 1 && raceRejected === 1 && Number(raceRows[0].c) === 2,
+    `ok=${raceOk} rejected=${raceRejected} rows=${raceRows[0].c}`
+  )
 
   // ---------- 10. admin-blocked dates ----------
   const beforeBlock = await conn.execute(

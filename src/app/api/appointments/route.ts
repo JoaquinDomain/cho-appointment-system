@@ -4,7 +4,10 @@ import { dbQuery, dbTransaction } from '@/lib/db/mysql'
 import { requireAdmin } from '@/lib/auth/session'
 import { validateAppointmentInput } from '@/lib/validation'
 import { checkRateLimit, getClientIp, limitFromEnv } from '@/lib/security/rate-limit'
-import { ensureTestCapacitiesTable } from '@/lib/test-capacities'
+import {
+  ensureTestCapacitiesTable,
+  lockAndResolveCapacity,
+} from '@/lib/test-capacities'
 import { mapAppointmentRow, escapeLike, type AppointmentRow } from '@/lib/appointments'
 import { ensureStatusColumn, isMissingStatusColumn } from '@/lib/status-column'
 import { isMissingSourceColumn, ensureSourceColumn } from '@/lib/source-column'
@@ -114,7 +117,6 @@ export async function POST(req: Request) {
   const id = randomUUID()
   const createdAt = new Date().toISOString()
   const selectedTests = parsed.data.selected_tests
-  const capacityPlaceholders = selectedTests.map(() => '?').join(', ')
   const params = [
     id,
     parsed.data.patient_name,
@@ -145,30 +147,13 @@ export async function POST(req: Request) {
   // requests cannot both take the last slot.
   const runBooking = () =>
     dbTransaction<BookingResult>(async (tx) => {
-      const capacityRows = await tx.query<{
-        test_label: string
-        max_online_capacity: number | string
-      }>(
-        `SELECT test_label, max_online_capacity
-         FROM test_capacities
-         WHERE test_label IN (${capacityPlaceholders})
-         ORDER BY test_label
-         FOR UPDATE`,
-        selectedTests
+      // Effective capacity for this date (override ?? test default), with the
+      // capacity rows locked until commit.
+      const resolved = await lockAndResolveCapacity(
+        tx,
+        selectedTests,
+        parsed.data.appointment_date
       )
-
-      const capacities = new Map<string, number>()
-      for (const row of capacityRows) {
-        const value = Number(row.max_online_capacity)
-        capacities.set(
-          row.test_label,
-          Number.isInteger(value) && value >= 0 ? value : 0
-        )
-      }
-      const missing = selectedTests.filter((label) => !capacities.has(label))
-      if (missing.length > 0) {
-        throw new Error(`Missing test capacity row(s): ${missing.join(', ')}`)
-      }
 
       const existing = await tx.query<QuotaRow>(
         'SELECT selected_tests, status, source FROM appointments WHERE appointment_date = ? FOR UPDATE',
@@ -178,7 +163,7 @@ export async function POST(req: Request) {
 
       const overLimit: string[] = []
       for (const label of selectedTests) {
-        const capacity = capacities.get(label) ?? 0
+        const capacity = resolved.online[label] ?? 0
         if ((counts[label] || 0) >= capacity) {
           overLimit.push(
             `${label} (Online capacity: ${capacity}, Booked: ${counts[label] || 0})`
@@ -193,6 +178,8 @@ export async function POST(req: Request) {
 
   try {
     await ensureTestCapacitiesTable()
+    // Per-date capacity is migration-first: no runtime initialisation. The
+    // booking path falls back to the test defaults when the table is absent.
   } catch (e) {
     console.error('Capacity table initialization failed:', e)
     return NextResponse.json({ error: 'Failed to validate test capacities.' }, { status: 500 })

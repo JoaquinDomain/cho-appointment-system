@@ -1,8 +1,18 @@
 // Password hash using node scrypt, no extra package needed.
 // Saved format: scrypt$v=1$n=16384$r=8$p=1$<salt>$<hash>
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto'
 
 const PREFIX = 'scrypt$v=1$n=16384$r=8$p=1$'
+
+const TEMP_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+
+export function generateTemporaryPassword(length = 16): string {
+  let value = ''
+  for (let i = 0; i < length; i++) {
+    value += TEMP_ALPHABET[randomInt(TEMP_ALPHABET.length)]
+  }
+  return value
+}
 
 export function hashPassword(password: string): string {
   const salt = randomBytes(16).toString('base64')

@@ -71,6 +71,11 @@ export default function AdminDashboard() {
   const [quotaSaveError, setQuotaSaveError] = useState('')
   const [quotaLoading, setQuotaLoading] = useState(false)
   const [quotaError, setQuotaError] = useState('')
+  const [quotaOverridden, setQuotaOverridden] = useState<Record<string, boolean>>({})
+  // null until the first successful load, so "not known yet" never renders as
+  // "the feature is off".
+  const [quotaOverridesAvailable, setQuotaOverridesAvailable] = useState<boolean | null>(null)
+  const [quotaDefaults, setQuotaDefaults] = useState<Record<string, number>>({})
   const [showWalkin, setShowWalkin] = useState(false)
   const [showBlockDate, setShowBlockDate] = useState(false)
 
@@ -150,8 +155,8 @@ export default function AdminDashboard() {
   const todayActive = dateFilter === todayStr && !yakapOnly
   const yakapActive = yakapOnly
 
-  const fetchQuotas = useCallback(async (date: string) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return
+  const fetchQuotas = useCallback(async (date: string): Promise<boolean> => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
     setQuotaLoading(true)
     setQuotaError('')
     try {
@@ -177,6 +182,18 @@ export default function AdminDashboard() {
       setQuotaWalkinAvailable(
         (json as { walkinAvailable?: Record<string, number> }).walkinAvailable ?? {}
       )
+      setQuotaOverridesAvailable(
+        (json as { overridesAvailable?: boolean }).overridesAvailable !== false
+      )
+      const overrides = (json as { overrides?: string[] }).overrides ?? []
+      setQuotaOverridden(
+        Object.fromEntries(
+          Object.keys(capacities).map((label) => [label, overrides.includes(label)])
+        )
+      )
+      setQuotaDefaults(
+        (json as { defaultCapacities?: Record<string, number> }).defaultCapacities ?? {}
+      )
       setQuotaDrafts(
         Object.fromEntries(
           Object.entries(capacities).map(([label, value]) => [label, String(value)])
@@ -187,8 +204,10 @@ export default function AdminDashboard() {
           Object.entries(walkinCapacities).map(([label, value]) => [label, String(value)])
         )
       )
+      return true
     } catch (err) {
       setQuotaError(err instanceof Error ? err.message : 'Failed to fetch quota data')
+      return false
     } finally {
       setQuotaLoading(false)
     }
@@ -221,6 +240,7 @@ export default function AdminDashboard() {
           test_label: label,
           max_online_capacity: capacity,
           max_walkin_capacity: walkinCapacity,
+          scope: 'date',
           date: quotaDate,
         }),
       })
@@ -231,11 +251,52 @@ export default function AdminDashboard() {
           (json as { error?: string }).error ?? 'Failed to update the test capacity.'
         )
       }
-      await fetchQuotas(quotaDate)
-      setQuotaSaved(`${label} online and walk-in capacity saved.`)
+      const refreshed = await fetchQuotas(quotaDate)
+      if (refreshed) {
+        setQuotaSaved(`${label} capacity for ${quotaDate} saved.`)
+      } else {
+        setQuotaSaveError(
+          `${label} capacity for ${quotaDate} was saved, but the capacity table could not be refreshed. Reload the page to confirm.`
+        )
+      }
     } catch (err) {
       setQuotaSaveError(
         err instanceof Error ? err.message : 'Failed to update the test capacity.'
+      )
+    } finally {
+      setQuotaSaving('')
+    }
+  }
+
+  const clearDateCapacity = async (label: string) => {
+    setQuotaSaving(label)
+    setQuotaSaved('')
+    setQuotaSaveError('')
+    try {
+      const res = await fetch('/api/admin/capacities', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ test_label: label, date: quotaDate }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (res.status === 401) throw new Error('Session expired. Please log in again.')
+      if (!res.ok) {
+        throw new Error(
+          (json as { error?: string }).error ?? 'Failed to remove the date capacity.'
+        )
+      }
+      const refreshed = await fetchQuotas(quotaDate)
+      if (refreshed) {
+        setQuotaSaved(`${label} now uses the default capacity on ${quotaDate}.`)
+      } else {
+        setQuotaSaveError(
+          `${label} no longer has an override on ${quotaDate}, but the capacity table could not be refreshed. Reload the page to confirm.`
+        )
+      }
+    } catch (err) {
+      setQuotaSaveError(
+        err instanceof Error ? err.message : 'Failed to remove the date capacity.'
       )
     } finally {
       setQuotaSaving('')
@@ -692,10 +753,14 @@ export default function AdminDashboard() {
             <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-4">
               <div>
                 <h2 className="text-base font-bold text-navy">Daily capacity by test</h2>
-                <p className="text-xs text-muted mt-0.5">Set the maximum online and walk-in slots for each test. The limits apply to every date. Pick a date to view that day&apos;s bookings.</p>
+                <p className="text-xs text-muted mt-0.5">
+                  These limits apply to the selected date only. A test without a
+                  saved capacity for that date uses its test default, which is shown
+                  next to the number. &quot;Use default&quot; removes the date override.
+                </p>
               </div>
               <div className="flex items-center gap-2">
-                <label htmlFor="quota-date" className="text-sm font-medium text-ink">View date</label>
+                <label htmlFor="quota-date" className="text-sm font-medium text-ink">Date</label>
                 <input
                   id="quota-date"
                   type="date"
@@ -716,6 +781,18 @@ export default function AdminDashboard() {
               </p>
             )}
             {quotaError && <p className="text-sm text-danger mb-2">{quotaError}</p>}
+            {quotaOverridesAvailable === false && (
+              <p
+                className="text-sm text-warn bg-warn-surface border border-warn/30 rounded-xl px-3 py-2 mb-2"
+                role="alert"
+              >
+                Per-date capacity is unavailable: the <code>test_capacity_overrides</code> table is
+                missing, so every date uses the test-level default capacities shown below. Bookings
+                keep working on those defaults. Apply{' '}
+                <code>mysql/migrate_test_capacity_overrides.sql</code> and reload to enable
+                date-specific capacity.
+              </p>
+            )}
             {quotaSaved && (
               <p className="text-sm text-ok bg-ok-surface border border-ok/30 rounded-xl px-3 py-2 mb-2" role="status">
                 {quotaSaved}
@@ -752,6 +829,28 @@ export default function AdminDashboard() {
                   <div key={t.label} className={`p-3.5 rounded-xl border transition-shadow hover:shadow-md ${cardFull ? 'border-danger/30 bg-danger-surface/60' : 'border-line bg-white'}`}>
                     <div className="flex flex-wrap items-center justify-between gap-1.5 text-sm">
                       <span className="font-semibold text-navy truncate" title={t.label}>{t.label}</span>
+                      {quotaOverridden[t.label] ? (
+                        <span
+                          className="shrink-0 px-2 py-0.5 text-[11px] font-bold rounded-full bg-brand/10 text-brand border border-brand/30"
+                          title={`Set for ${quotaDate}; the default is ${quotaDefaults[t.label] ?? 0}`}
+                        >
+                          This date only
+                        </span>
+                      ) : quotaOverridesAvailable === false ? (
+                        <span
+                          className="shrink-0 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-warn-surface text-warn border border-warn/30 tabular-nums"
+                          title="Per-date capacity is unavailable; the test default applies"
+                        >
+                          Per-date off · {quotaDefaults[t.label] ?? 0}
+                        </span>
+                      ) : (
+                        <span
+                          className="shrink-0 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-soft text-muted border border-line tabular-nums"
+                          title="No override for this date: the test default applies"
+                        >
+                          Default {quotaDefaults[t.label] ?? 0}
+                        </span>
+                      )}
                       <span className="flex flex-wrap justify-end gap-1">
                         {onlineFull ? (
                           <span className="shrink-0 px-2 py-0.5 text-xs font-bold rounded-full bg-danger text-white">
@@ -817,14 +916,27 @@ export default function AdminDashboard() {
                         />
                       </label>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void saveCapacity(t.label)}
-                      disabled={saving || quotaLoading}
-                      className="mt-2 w-full px-3 py-2 text-xs font-bold rounded-lg bg-brand text-white hover:bg-brand-dark transition-colors disabled:bg-disabled disabled:text-disabled-text disabled:cursor-not-allowed"
-                    >
-                      {saving ? 'Saving…' : 'Save'}
-                    </button>
+                    <div className="mt-2 flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void saveCapacity(t.label)}
+                        disabled={saving || quotaLoading}
+                        className="flex-1 px-3 py-2 text-xs font-bold rounded-lg bg-brand text-white hover:bg-brand-dark transition-colors disabled:bg-disabled disabled:text-disabled-text disabled:cursor-not-allowed"
+                      >
+                        {saving ? 'Saving…' : `Save for ${quotaDate}`}
+                      </button>
+                      {quotaOverridden[t.label] && (
+                        <button
+                          type="button"
+                          onClick={() => void clearDateCapacity(t.label)}
+                          disabled={saving || quotaLoading}
+                          title="Remove this date's override and use the test default"
+                          className="px-2.5 py-2 text-xs font-semibold rounded-lg border border-line text-ink hover:bg-soft transition-colors disabled:opacity-60"
+                        >
+                          Use default
+                        </button>
+                      )}
+                    </div>
                     <div className="mt-1.5 text-xs text-muted tabular-nums">
                       Online {booked}/{capacity} · Walk-in {walkins}/{walkinCapacity} · Total {total}
                     </div>

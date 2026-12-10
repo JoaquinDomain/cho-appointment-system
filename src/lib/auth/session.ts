@@ -2,6 +2,7 @@
 // Cookie has the token, MySQL only keeps the hash.
 import { createHash, randomBytes } from 'node:crypto'
 import { dbFirst, dbRun } from '../db/mysql'
+import { ensureAdminTables, getAdminUser, type AdminRole } from './admin-accounts'
 
 export const SESSION_COOKIE = 'cho_admin_session'
 export const SESSION_MAX_AGE_SEC = 7 * 24 * 60 * 60 // 7 days
@@ -118,9 +119,20 @@ export function clearSessionCookieHeader(req?: Request): string {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly${secureFlag(req)}; SameSite=Lax; Max-Age=0`
 }
 
+export interface AdminAuth {
+  email: string
+  fullName: string
+  username: string | null
+  role: AdminRole
+  mustChangePassword: boolean
+}
+
+export type AdminAuthResult = AdminAuth | { error: string; status: number }
+
 export async function requireAdmin(
-  req: Request
-): Promise<{ email: string } | { error: string; status: number }> {
+  req: Request,
+  options: { allowPasswordChangeRequired?: boolean } = {}
+): Promise<AdminAuthResult> {
   let email: string | null
   try {
     email = await getSessionEmail(req)
@@ -129,5 +141,35 @@ export async function requireAdmin(
     return { error: 'Admin service unavailable.', status: 503 }
   }
   if (!email) return { error: 'Unauthorized. Admin access required.', status: 401 }
-  return { email }
+
+  try {
+    await ensureAdminTables()
+    const user = await getAdminUser(email)
+    if (!user || !user.isActive) {
+      await revokeSessionsForEmail(email)
+      return { error: 'Unauthorized. Admin access required.', status: 401 }
+    }
+    if (user.mustChangePassword && !options.allowPasswordChangeRequired) {
+      return { error: 'Password change required.', status: 403 }
+    }
+    return {
+      email: user.email,
+      fullName: user.fullName,
+      username: user.username,
+      role: user.role,
+      mustChangePassword: user.mustChangePassword,
+    }
+  } catch (e) {
+    console.error('Admin account check failed:', e)
+    return { error: 'Admin service unavailable.', status: 503 }
+  }
+}
+
+export async function requireSuperadmin(req: Request): Promise<AdminAuthResult> {
+  const auth = await requireAdmin(req)
+  if ('error' in auth) return auth
+  if (auth.role !== 'superadmin') {
+    return { error: 'Superadmin access required.', status: 403 }
+  }
+  return auth
 }

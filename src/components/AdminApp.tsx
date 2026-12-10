@@ -2,25 +2,51 @@
 
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
-import { ShieldCheck, QrCode, LayoutDashboard, LogOut, ArrowLeft } from 'lucide-react'
+import { ShieldCheck, QrCode, LayoutDashboard, LogOut, ArrowLeft, Users, KeyRound } from 'lucide-react'
 import AdminDashboard from '@/components/AdminDashboard'
+import AdminManagement from '@/components/AdminManagement'
+import ChangePasswordModal from '@/components/ChangePasswordModal'
 import SiteQRPoster from '@/components/SiteQRPoster'
 
 export default function AdminApp() {
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [checkingSession, setCheckingSession] = useState(true)
   const [email, setEmail] = useState('')
+  const [fullName, setFullName] = useState('')
+  const [username, setUsername] = useState<string | null>(null)
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [showPoster, setShowPoster] = useState(false)
+  const [role, setRole] = useState<'admin' | 'superadmin'>('admin')
+  const [mustChangePassword, setMustChangePassword] = useState(false)
+  const [showManageAdmins, setShowManageAdmins] = useState(false)
+  const [showChangePassword, setShowChangePassword] = useState(false)
 
   // Session lives in an httpOnly cookie issued by /api/admin/login (MySQL-backed).
   useEffect(() => {
     let cancelled = false
     fetch('/api/admin/me', { credentials: 'same-origin' })
-      .then((res) => {
-        if (!cancelled) setIsAuthenticated(res.ok)
+      .then(async (res) => {
+        if (!res.ok) {
+          if (!cancelled) setIsAuthenticated(false)
+          return
+        }
+        const json = (await res.json().catch(() => ({}))) as {
+          email?: string
+          fullName?: string
+          username?: string | null
+          role?: string
+          mustChangePassword?: boolean
+        }
+        if (!cancelled) {
+          setIsAuthenticated(true)
+          setEmail(typeof json.email === 'string' ? json.email : '')
+          setFullName(typeof json.fullName === 'string' ? json.fullName : '')
+          setUsername(typeof json.username === 'string' ? json.username : null)
+          setRole(json.role === 'superadmin' ? 'superadmin' : 'admin')
+          setMustChangePassword(Boolean(json.mustChangePassword))
+        }
       })
       .catch(() => {
         if (!cancelled) setIsAuthenticated(false)
@@ -45,11 +71,24 @@ export default function AdminApp() {
         credentials: 'same-origin',
         body: JSON.stringify({ email, password }),
       })
-      const json = await res.json().catch(() => ({}))
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string
+        email?: string
+        fullName?: string
+        username?: string | null
+        role?: string
+        mustChangePassword?: boolean
+      }
       if (!res.ok) {
-        throw new Error((json as { error?: string }).error ?? 'Failed to login.')
+        throw new Error(json.error ?? 'Failed to login.')
       }
       setIsAuthenticated(true)
+      setEmail(typeof json.email === 'string' ? json.email : email)
+      setFullName(typeof json.fullName === 'string' ? json.fullName : '')
+      setUsername(typeof json.username === 'string' ? json.username : null)
+      setRole(json.role === 'superadmin' ? 'superadmin' : 'admin')
+      setMustChangePassword(Boolean(json.mustChangePassword))
+      setPassword('')
     } catch (error) {
       console.error('Login error:', error)
       setError(error instanceof Error ? error.message : 'Failed to login. Please check your credentials.')
@@ -62,7 +101,14 @@ export default function AdminApp() {
     await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {})
     setIsAuthenticated(false)
     setEmail('')
+    setFullName('')
+    setUsername(null)
     setPassword('')
+    setRole('admin')
+    setMustChangePassword(false)
+    setShowPoster(false)
+    setShowManageAdmins(false)
+    setShowChangePassword(false)
   }
 
   if (checkingSession) {
@@ -95,15 +141,18 @@ export default function AdminApp() {
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label htmlFor="admin-email" className="block text-[13px] font-semibold text-navy mb-1.5">Email</label>
+              <label htmlFor="admin-email" className="block text-[13px] font-semibold text-navy mb-1.5">Email or username</label>
               <input
                 id="admin-email"
-                type="email"
+                type="text"
                 required
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full px-4 py-3 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20 text-base"
-                placeholder="admin@cho.gov.ph"
+                placeholder="admin@cho.gov.ph or cho.admin"
               />
             </div>
             <div>
@@ -170,6 +219,17 @@ export default function AdminApp() {
     )
   }
 
+  if (mustChangePassword) {
+    return (
+      <ChangePasswordModal
+        email={email}
+        forced
+        onDone={() => setMustChangePassword(false)}
+        onSignOut={handleLogout}
+      />
+    )
+  }
+
   return (
     <div className="min-h-screen bg-page">
       <div className="bg-navy text-white px-4 sm:px-6 py-3 sticky top-0 z-10 shadow-md">
@@ -180,16 +240,40 @@ export default function AdminApp() {
             </div>
             <div>
               <h1 className="text-base sm:text-lg font-bold leading-tight">CHO Admin Portal</h1>
-              <p className="text-[11px] text-white/60 leading-tight">City Health Office &middot; Bacolod City</p>
+              <p className="text-[11px] text-white/60 leading-tight">
+                {fullName || username || email} &middot; {role === 'superadmin' ? 'Superadmin' : 'Admin'}
+              </p>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {role === 'superadmin' && (
+              <button
+                onClick={() => {
+                  setShowManageAdmins((open) => !open)
+                  setShowPoster(false)
+                }}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 bg-white/10 text-white text-sm font-medium rounded-xl hover:bg-white/20 transition-colors border border-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+              >
+                {showManageAdmins ? <LayoutDashboard className="w-4 h-4" /> : <Users className="w-4 h-4" />}
+                {showManageAdmins ? 'Dashboard' : 'Admins'}
+              </button>
+            )}
             <button
-              onClick={() => setShowPoster(!showPoster)}
+              onClick={() => {
+                setShowPoster((poster) => !poster)
+                setShowManageAdmins(false)
+              }}
               className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 bg-brand text-white text-sm font-semibold rounded-xl hover:bg-brand-dark transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
             >
               {showPoster ? <LayoutDashboard className="w-4 h-4" /> : <QrCode className="w-4 h-4" />}
               {showPoster ? 'Dashboard' : 'QR Poster'}
+            </button>
+            <button
+              onClick={() => setShowChangePassword(true)}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 bg-white/10 text-white text-sm font-medium rounded-xl hover:bg-white/20 transition-colors border border-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+            >
+              <KeyRound className="w-4 h-4" />
+              Password
             </button>
             <button
               onClick={handleLogout}
@@ -202,7 +286,22 @@ export default function AdminApp() {
         </div>
       </div>
 
-      {showPoster ? <SiteQRPoster /> : <AdminDashboard />}
+      {showManageAdmins && role === 'superadmin' ? (
+        <AdminManagement currentEmail={email} onClose={() => setShowManageAdmins(false)} />
+      ) : showPoster ? (
+        <SiteQRPoster />
+      ) : (
+        <AdminDashboard />
+      )}
+
+      {showChangePassword && (
+        <ChangePasswordModal
+          email={email}
+          onDone={() => setShowChangePassword(false)}
+          onClose={() => setShowChangePassword(false)}
+          onSignOut={handleLogout}
+        />
+      )}
     </div>
   )
 }
