@@ -6,7 +6,7 @@ import Image from 'next/image'
 import { Menu, X, House, ShieldCheck, LogIn } from 'lucide-react'
 
 const LINK_CLASS =
-  'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[14px] font-semibold text-ink hover:bg-soft hover:text-brand transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40'
+  'w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl text-sm font-semibold text-ink hover:bg-soft hover:text-brand transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40'
 
 export default function SiteHeader() {
   const [open, setOpen] = useState(false)
@@ -55,7 +55,7 @@ export default function SiteHeader() {
           />
           <div
             role="menu"
-            className="absolute right-4 sm:right-6 top-full z-50 mt-2 w-60 bg-white border border-line rounded-2xl shadow-xl shadow-navy/10 p-2 animate-fade-up"
+            className="absolute right-4 sm:right-6 top-full z-50 mt-2 w-60 bg-white border border-line rounded-2xl shadow-xl p-2 animate-fade-up"
           >
             <Link href="/" role="menuitem" className={LINK_CLASS} onClick={() => setOpen(false)}>
               <House className="w-4 h-4 text-brand" />

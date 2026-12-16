@@ -11,10 +11,10 @@ import BlockedDatesModal from './BlockedDatesModal'
 const PAGE_SIZE = 25
 
 const STATUS_STYLES: Record<AppointmentStatus, string> = {
-  pending: 'bg-yellow-100 text-yellow-800 ring-1 ring-inset ring-yellow-900/10',
-  confirmed: 'bg-blue-100 text-blue-800 ring-1 ring-inset ring-blue-900/10',
-  completed: 'bg-green-100 text-green-800 ring-1 ring-inset ring-green-900/10',
-  cancelled: 'bg-gray-200 text-gray-600 ring-1 ring-inset ring-gray-900/10',
+  pending: 'bg-warn-surface text-warn border border-warn/30',
+  confirmed: 'bg-soft text-brand border border-brand/30',
+  completed: 'bg-ok-surface text-ok border border-ok/30',
+  cancelled: 'bg-disabled text-muted border border-line',
 }
 
 function toCsvCell(value: string | number): string {
@@ -598,13 +598,13 @@ export default function AdminDashboard() {
   if (error) {
     return (
       <div className="flex items-center justify-center min-h-[60vh] p-4">
-        <div className="text-center p-6 bg-white rounded-2xl border border-line shadow-sm max-w-md">
+        <div className="card text-center p-6 max-w-md">
           <p className="text-danger font-semibold">{error}</p>
           <button
             onClick={() => {
               fetchAppointments(page, debouncedSearch, facilityFilter, dateFilter, statusFilter, yakapOnly)
             }}
-            className="mt-4 px-5 py-2.5 bg-brand text-white rounded-xl hover:bg-brand-dark transition-colors font-semibold text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
+            className="btn btn-primary mt-4"
           >
             Retry
           </button>
@@ -623,15 +623,15 @@ export default function AdminDashboard() {
               <LayoutDashboard className="w-6 h-6 text-white" />
             </div>
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-brand">City Health Office &middot; Bacolod City</p>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-navy mt-0.5">Admin Dashboard</h1>
+              <p className="text-xs font-semibold text-brand">City Health Office &middot; Bacolod City</p>
+              <h1 className="text-2xl font-semibold text-navy mt-0.5">Admin Dashboard</h1>
             </div>
           </div>
           <button
             onClick={() => setShowScanner(!showScanner)}
-            className="inline-flex items-center justify-center px-4 py-2.5 bg-navy text-white rounded-xl hover:bg-navy/90 transition-colors active:scale-[0.98] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy/40 focus-visible:ring-offset-2"
+            className="btn btn-secondary bg-navy text-white border-navy hover:bg-navy/90 hover:border-navy"
           >
-            <Scan className="w-5 h-5 mr-2" />
+            <Scan className="w-4 h-4" />
             {showScanner ? 'Close Scanner' : 'Scan QR Code'}
           </button>
         </div>
@@ -642,16 +642,16 @@ export default function AdminDashboard() {
             onClick={showAll}
             aria-pressed={totalActive}
             title="Show all appointments"
-            className={`text-left rounded-2xl p-4 sm:p-5 bg-white border transition-all cursor-pointer hover:border-brand/40 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${totalActive ? 'border-brand ring-2 ring-brand/25 bg-soft/40' : 'border-line shadow-sm'}`}
+            className={`card text-left p-4 sm:p-5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${totalActive ? 'border-brand bg-soft ring-2 ring-brand/20' : 'border-line bg-white hover:border-brand/40'}`}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-muted text-xs sm:text-sm font-medium">Total Appointments</p>
-                <p className="text-2xl sm:text-3xl font-extrabold mt-1 tabular-nums text-navy">{stats.total}</p>
-                <p className="text-faint text-[11px] mt-0.5">Across all dates</p>
+                <p className="text-xs font-semibold text-muted">Total Appointments</p>
+                <p className="text-2xl sm:text-3xl font-semibold tabular-nums text-ink mt-1">{stats.total}</p>
+                <p className="text-xs text-muted mt-0.5">Across all dates</p>
               </div>
-              <div className="w-11 h-11 rounded-xl bg-soft flex items-center justify-center">
-                <Users className="w-6 h-6 text-brand" />
+              <div className="w-11 h-11 rounded-xl bg-soft flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5 text-brand" />
               </div>
             </div>
           </button>
@@ -659,16 +659,16 @@ export default function AdminDashboard() {
             onClick={todayActive ? showAll : showToday}
             aria-pressed={todayActive}
             title="Show today's appointments"
-            className={`text-left rounded-2xl p-4 sm:p-5 bg-white border transition-all cursor-pointer hover:border-brand/40 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${todayActive ? 'border-brand ring-2 ring-brand/25 bg-soft/40' : 'border-line shadow-sm'}`}
+            className={`card text-left p-4 sm:p-5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${todayActive ? 'border-brand bg-soft ring-2 ring-brand/20' : 'border-line bg-white hover:border-brand/40'}`}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-muted text-xs sm:text-sm font-medium">Today&apos;s Appointments</p>
-                <p className="text-2xl sm:text-3xl font-extrabold mt-1 tabular-nums text-navy">{stats.today}</p>
-                <p className="text-faint text-[11px] mt-0.5">Scheduled for today</p>
+                <p className="text-xs font-semibold text-muted">Today&apos;s Appointments</p>
+                <p className="text-2xl sm:text-3xl font-semibold tabular-nums text-ink mt-1">{stats.today}</p>
+                <p className="text-xs text-muted mt-0.5">Scheduled for today</p>
               </div>
-              <div className="w-11 h-11 rounded-xl bg-warn-surface flex items-center justify-center">
-                <CalendarCheck className="w-6 h-6 text-warn" />
+              <div className="w-11 h-11 rounded-xl bg-warn-surface flex items-center justify-center shrink-0">
+                <CalendarCheck className="w-5 h-5 text-warn" />
               </div>
             </div>
           </button>
@@ -676,16 +676,16 @@ export default function AdminDashboard() {
             onClick={yakapActive ? showAll : showYakap}
             aria-pressed={yakapActive}
             title="Show YAKAP-registered patients"
-            className={`text-left rounded-2xl p-4 sm:p-5 bg-white border transition-all cursor-pointer hover:border-brand/40 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${yakapActive ? 'border-brand ring-2 ring-brand/25 bg-soft/40' : 'border-line shadow-sm'}`}
+            className={`card text-left p-4 sm:p-5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${yakapActive ? 'border-brand bg-soft ring-2 ring-brand/20' : 'border-line bg-white hover:border-brand/40'}`}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-muted text-xs sm:text-sm font-medium">YAKAP Registered</p>
-                <p className="text-2xl sm:text-3xl font-extrabold mt-1 tabular-nums text-navy">{stats.yakap}</p>
-                <p className="text-faint text-[11px] mt-0.5">PhilHealth YAKAP members</p>
+                <p className="text-xs font-semibold text-muted">YAKAP Registered</p>
+                <p className="text-2xl sm:text-3xl font-semibold tabular-nums text-ink mt-1">{stats.yakap}</p>
+                <p className="text-xs text-muted mt-0.5">PhilHealth YAKAP members</p>
               </div>
-              <div className="w-11 h-11 rounded-xl bg-ok-surface flex items-center justify-center">
-                <HeartHandshake className="w-6 h-6 text-ok" />
+              <div className="w-11 h-11 rounded-xl bg-ok-surface flex items-center justify-center shrink-0">
+                <HeartHandshake className="w-5 h-5 text-ok" />
               </div>
             </div>
           </button>
@@ -707,7 +707,7 @@ export default function AdminDashboard() {
         <div className="flex flex-wrap gap-2 mb-4">
           <button
             onClick={() => setShowWalkin(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand text-white text-sm font-semibold rounded-xl hover:bg-brand-dark active:scale-[0.98] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
+            className="btn btn-primary"
           >
             <UserPlus className="w-4 h-4" />
             Add Walk-in
@@ -715,14 +715,14 @@ export default function AdminDashboard() {
           <button
             onClick={handleExportCsv}
             disabled={exporting}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-white border border-line text-ink text-sm font-semibold rounded-xl hover:bg-soft disabled:opacity-60 transition-colors"
+            className="btn btn-secondary"
           >
             <Download className="w-4 h-4" />
             {exporting ? 'Exporting…' : 'Export CSV'}
           </button>
           <button
             onClick={() => setShowQuotas(v => !v)}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-xl border transition-colors ${showQuotas ? 'bg-navy text-white border-navy' : 'bg-white border-line text-ink hover:bg-soft'}`}
+            className={`btn ${showQuotas ? 'bg-navy text-white border-navy' : 'bg-white border-line text-ink hover:bg-soft'}`}
             aria-expanded={showQuotas}
           >
             <BarChart3 className="w-4 h-4" />
@@ -731,7 +731,7 @@ export default function AdminDashboard() {
           <button
             onClick={() => setShowBlockDate(true)}
             title="Close a date to new bookings"
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-xl border transition-colors bg-white border-line text-ink hover:bg-soft"
+            className="btn btn-secondary"
           >
             <Calendar className="w-4 h-4" />
             Block Date
@@ -740,7 +740,7 @@ export default function AdminDashboard() {
             onClick={() => { setPage(1); setYakapOnly(v => !v) }}
             aria-pressed={yakapOnly}
             title="Show only YAKAP-registered patients"
-            className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-xl border transition-colors ${yakapOnly ? 'bg-ok text-white border-ok' : 'bg-white border-line text-ink hover:bg-soft'}`}
+            className={`btn ${yakapOnly ? 'bg-navy text-white border-navy' : 'bg-white border-line text-ink hover:bg-soft'}`}
           >
             <HeartHandshake className="w-4 h-4" />
             YAKAP only
@@ -749,18 +749,18 @@ export default function AdminDashboard() {
 
         {/* Daily quotas */}
         {showQuotas && (
-          <div className="bg-white rounded-2xl shadow-sm border border-line p-4 sm:p-5 mb-6">
+          <div className="card p-4 sm:p-5 mb-6">
             <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-4">
               <div>
-                <h2 className="text-base font-bold text-navy">Daily capacity by test</h2>
-                <p className="text-xs text-muted mt-0.5">
+                <h2 className="section-title">Daily capacity by test</h2>
+                <p className="hint mt-0.5">
                   These limits apply to the selected date only. A test without a
                   saved capacity for that date uses its test default, which is shown
                   next to the number. &quot;Use default&quot; removes the date override.
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <label htmlFor="quota-date" className="text-sm font-medium text-ink">Date</label>
+                <label htmlFor="quota-date" className="text-xs font-semibold text-muted">Date</label>
                 <input
                   id="quota-date"
                   type="date"
@@ -770,7 +770,7 @@ export default function AdminDashboard() {
                     setQuotaSaved('')
                     setQuotaSaveError('')
                   }}
-                  className="px-3 py-2 border border-line rounded-xl text-ink bg-white text-sm outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20"
+                  className="field field-sm w-auto"
                 />
               </div>
             </div>
@@ -826,26 +826,26 @@ export default function AdminDashboard() {
                 const cardFull = onlineFull && walkinFull
                 const saving = quotaSaving === t.label
                 return (
-                  <div key={t.label} className={`p-3.5 rounded-xl border transition-shadow hover:shadow-md ${cardFull ? 'border-danger/30 bg-danger-surface/60' : 'border-line bg-white'}`}>
+                  <div key={t.label} className={`card p-3.5 transition-colors ${cardFull ? 'border-danger/30 bg-danger-surface/60' : 'border-line bg-white'}`}>
                     <div className="flex flex-wrap items-center justify-between gap-1.5 text-sm">
-                      <span className="font-semibold text-navy truncate" title={t.label}>{t.label}</span>
+                      <span className="font-semibold text-ink truncate" title={t.label}>{t.label}</span>
                       {quotaOverridden[t.label] ? (
                         <span
-                          className="shrink-0 px-2 py-0.5 text-[11px] font-bold rounded-full bg-brand/10 text-brand border border-brand/30"
+                          className="badge shrink-0 rounded-lg bg-brand/10 text-brand border-brand/30"
                           title={`Set for ${quotaDate}; the default is ${quotaDefaults[t.label] ?? 0}`}
                         >
                           This date only
                         </span>
                       ) : quotaOverridesAvailable === false ? (
                         <span
-                          className="shrink-0 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-warn-surface text-warn border border-warn/30 tabular-nums"
+                          className="badge shrink-0 rounded-lg bg-warn-surface text-warn border-warn/30 tabular-nums"
                           title="Per-date capacity is unavailable; the test default applies"
                         >
                           Per-date off · {quotaDefaults[t.label] ?? 0}
                         </span>
                       ) : (
                         <span
-                          className="shrink-0 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-soft text-muted border border-line tabular-nums"
+                          className="badge shrink-0 rounded-lg bg-soft text-muted border-line tabular-nums"
                           title="No override for this date: the test default applies"
                         >
                           Default {quotaDefaults[t.label] ?? 0}
@@ -853,20 +853,20 @@ export default function AdminDashboard() {
                       )}
                       <span className="flex flex-wrap justify-end gap-1">
                         {onlineFull ? (
-                          <span className="shrink-0 px-2 py-0.5 text-xs font-bold rounded-full bg-danger text-white">
+                          <span className="badge shrink-0 rounded-lg bg-danger text-white border-danger">
                             No online slots
                           </span>
                         ) : (
-                          <span className="shrink-0 px-2 py-0.5 text-xs font-semibold rounded-full bg-soft text-brand border border-brand/20 tabular-nums">
+                          <span className="badge shrink-0 rounded-lg bg-soft text-brand border-brand/20 tabular-nums">
                             {onlineAvailable} online left
                           </span>
                         )}
                         {walkinFull ? (
-                          <span className="shrink-0 px-2 py-0.5 text-xs font-bold rounded-full bg-danger text-white">
+                          <span className="badge shrink-0 rounded-lg bg-danger text-white border-danger">
                             No walk-in slots
                           </span>
                         ) : (
-                          <span className="shrink-0 px-2 py-0.5 text-xs font-semibold rounded-full bg-warn-surface text-warn border border-warn/20 tabular-nums">
+                          <span className="badge shrink-0 rounded-lg bg-warn-surface text-warn border-warn/20 tabular-nums">
                             {walkinAvailable} walk-in left
                           </span>
                         )}
@@ -874,7 +874,7 @@ export default function AdminDashboard() {
                     </div>
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <label className="min-w-0">
-                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">
+                        <span className="block text-xs font-semibold text-muted">
                           Maximum online
                         </span>
                         <input
@@ -891,11 +891,11 @@ export default function AdminDashboard() {
                             setQuotaSaveError('')
                           }}
                           aria-label={`Maximum online capacity for ${t.label}`}
-                          className="mt-1 w-full px-2.5 py-1.5 border border-line rounded-lg text-ink bg-white text-sm tabular-nums outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20"
+                          className="field field-sm mt-1 tabular-nums"
                         />
                       </label>
                       <label className="min-w-0">
-                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">
+                        <span className="block text-xs font-semibold text-muted">
                           Maximum walk-in
                         </span>
                         <input
@@ -912,7 +912,7 @@ export default function AdminDashboard() {
                             setQuotaSaveError('')
                           }}
                           aria-label={`Maximum walk-in capacity for ${t.label}`}
-                          className="mt-1 w-full px-2.5 py-1.5 border border-line rounded-lg text-ink bg-white text-sm tabular-nums outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20"
+                          className="field field-sm mt-1 tabular-nums"
                         />
                       </label>
                     </div>
@@ -921,7 +921,7 @@ export default function AdminDashboard() {
                         type="button"
                         onClick={() => void saveCapacity(t.label)}
                         disabled={saving || quotaLoading}
-                        className="flex-1 px-3 py-2 text-xs font-bold rounded-lg bg-brand text-white hover:bg-brand-dark transition-colors disabled:bg-disabled disabled:text-disabled-text disabled:cursor-not-allowed"
+                        className="btn btn-sm btn-primary flex-1"
                       >
                         {saving ? 'Saving…' : `Save for ${quotaDate}`}
                       </button>
@@ -931,7 +931,7 @@ export default function AdminDashboard() {
                           onClick={() => void clearDateCapacity(t.label)}
                           disabled={saving || quotaLoading}
                           title="Remove this date's override and use the test default"
-                          className="px-2.5 py-2 text-xs font-semibold rounded-lg border border-line text-ink hover:bg-soft transition-colors disabled:opacity-60"
+                          className="btn btn-sm btn-secondary"
                         >
                           Use default
                         </button>
@@ -941,21 +941,21 @@ export default function AdminDashboard() {
                       Online {booked}/{capacity} · Walk-in {walkins}/{walkinCapacity} · Total {total}
                     </div>
                     {capacity < booked && (
-                      <p className="mt-1 text-[11px] font-semibold text-warn">
+                      <p className="mt-1 text-xs font-semibold text-warn">
                         Online capacity is below current online bookings; no new online slots are available.
                       </p>
                     )}
                     {walkinCapacity < walkins && (
-                      <p className="mt-1 text-[11px] font-semibold text-warn">
+                      <p className="mt-1 text-xs font-semibold text-warn">
                         Walk-in capacity is below current walk-ins; no new walk-in slots are available.
                       </p>
                     )}
                     <div className="mt-2 space-y-1" aria-hidden="true">
                       <div className="h-1.5 rounded-full bg-line/60 overflow-hidden">
-                        <div className={`h-full rounded-full transition-all ${onlineFull ? 'bg-danger' : pct <= 25 ? 'bg-warn' : 'bg-brand'}`} style={{ width: `${pct}%` }} />
+                        <div className={`h-full rounded-full ${onlineFull ? 'bg-danger' : pct <= 25 ? 'bg-warn' : 'bg-brand'}`} style={{ width: `${pct}%` }} />
                       </div>
                       <div className="h-1.5 rounded-full bg-line/60 overflow-hidden">
-                        <div className={`h-full rounded-full transition-all ${walkinFull ? 'bg-danger' : walkinPct <= 25 ? 'bg-warn' : 'bg-ok'}`} style={{ width: `${walkinPct}%` }} />
+                        <div className={`h-full rounded-full ${walkinFull ? 'bg-danger' : walkinPct <= 25 ? 'bg-warn' : 'bg-ok'}`} style={{ width: `${walkinPct}%` }} />
                       </div>
                     </div>
                   </div>
@@ -966,24 +966,24 @@ export default function AdminDashboard() {
         )}
 
         {/* Search and Filter */}
-        <div className="bg-white rounded-2xl shadow-sm border border-line p-4 sm:p-5 mb-6">
+        <div className="card p-4 sm:p-5 mb-6">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-faint w-5 h-5 pointer-events-none" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted w-4 h-4 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Search last name, first name, or appointment ID..."
                 value={searchTerm}
                 onChange={(e) => { setPage(1); setSearchTerm(e.target.value) }}
-                className="w-full pl-10 pr-4 py-2.5 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20"
+                className="field field-sm pl-9"
               />
             </div>
             <div className="relative">
-              <Filter className="absolute left-3 top-1/2 transform -translate-y-1/2 text-faint w-5 h-5 pointer-events-none" />
+              <Filter className="absolute left-3 top-1/2 -translate-y-1/2 text-muted w-4 h-4 pointer-events-none" />
               <select
                 value={facilityFilter}
                 onChange={(e) => { setPage(1); setFacilityFilter(e.target.value) }}
-                className="w-full pl-10 pr-4 py-2.5 border border-line rounded-xl text-ink bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20 appearance-none"
+                className="field field-sm pl-9 appearance-none"
               >
                 <option value="">All Facilities</option>
                 {HEALTH_FACILITIES.map(facility => (
@@ -992,20 +992,20 @@ export default function AdminDashboard() {
               </select>
             </div>
             <div className="relative">
-              <Calendar className="absolute left-3 top-1/2 transform -translate-y-1/2 text-faint w-5 h-5 pointer-events-none" />
+              <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-muted w-4 h-4 pointer-events-none" />
               <input
                 type="date"
                 value={dateFilter}
                 onChange={(e) => { setPage(1); setDateFilter(e.target.value) }}
-                className="w-full pl-10 pr-4 py-2.5 border border-line rounded-xl text-ink bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20"
+                className="field field-sm pl-9"
               />
             </div>
             <div className="relative">
-              <Clock className="absolute left-3 top-1/2 transform -translate-y-1/2 text-faint w-5 h-5 pointer-events-none" />
+              <Clock className="absolute left-3 top-1/2 -translate-y-1/2 text-muted w-4 h-4 pointer-events-none" />
               <select
                 value={statusFilter}
                 onChange={(e) => { setPage(1); setStatusFilter(e.target.value) }}
-                className="w-full pl-10 pr-4 py-2.5 border border-line rounded-xl text-ink bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20 appearance-none"
+                className="field field-sm pl-9 appearance-none"
               >
                 <option value="">All Statuses</option>
                 {APPOINTMENT_STATUSES.map(s => (
@@ -1017,39 +1017,39 @@ export default function AdminDashboard() {
           {(dateFilter || statusFilter || searchTerm.trim() || facilityFilter) && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {searchTerm.trim() && (
-                <button onClick={() => { setPage(1); setSearchTerm('') }} className="text-xs px-3 py-1.5 bg-soft text-ink rounded-full hover:bg-line/60">
+                <button onClick={() => { setPage(1); setSearchTerm('') }} className="btn btn-sm btn-secondary rounded-lg">
                   Search &ldquo;{searchTerm.trim()}&rdquo; ✕
                 </button>
               )}
               {facilityFilter && (
-                <button onClick={() => { setPage(1); setFacilityFilter('') }} className="text-xs px-3 py-1.5 bg-soft text-ink rounded-full hover:bg-line/60 max-w-full truncate">
+                <button onClick={() => { setPage(1); setFacilityFilter('') }} className="btn btn-sm btn-secondary rounded-lg max-w-full truncate">
                   {facilityFilter} ✕
                 </button>
               )}
               {dateFilter && (
-                <button onClick={() => { setPage(1); setDateFilter('') }} className="text-xs px-3 py-1.5 bg-soft text-ink rounded-full hover:bg-line/60">
+                <button onClick={() => { setPage(1); setDateFilter('') }} className="btn btn-sm btn-secondary rounded-lg">
                   Date {dateFilter} ✕
                 </button>
               )}
               {statusFilter && (
-                <button onClick={() => { setPage(1); setStatusFilter('') }} className="text-xs px-3 py-1.5 bg-soft text-ink rounded-full hover:bg-line/60 capitalize">
+                <button onClick={() => { setPage(1); setStatusFilter('') }} className="btn btn-sm btn-secondary rounded-lg capitalize">
                   Status {statusFilter} ✕
                 </button>
               )}
               {yakapOnly && (
-                <button onClick={() => { setPage(1); setYakapOnly(false) }} className="text-xs px-3 py-1.5 bg-ok-surface text-ok rounded-full hover:bg-ok-surface/70">
+                <button onClick={() => { setPage(1); setYakapOnly(false) }} className="btn btn-sm btn-secondary rounded-lg bg-ok-surface text-ok border-ok/30 hover:bg-ok-surface/70">
                   YAKAP only ✕
                 </button>
               )}
               <button
                 onClick={() => { setPage(1); setDateFilter(todayLocal()) }}
-                className="text-xs px-3 py-1.5 bg-soft text-brand font-semibold rounded-full hover:bg-line/60"
+                className="btn btn-sm btn-secondary rounded-lg text-brand border-brand/30 hover:bg-soft"
               >
                 Today
               </button>
               <button
                 onClick={() => { setPage(1); setSearchTerm(''); setFacilityFilter(''); setDateFilter(''); setStatusFilter(''); setYakapOnly(false) }}
-                className="text-xs px-3 py-1.5 text-muted hover:text-ink underline underline-offset-2"
+                className="btn btn-sm btn-ghost rounded-lg text-muted hover:text-ink underline underline-offset-2"
               >
                 Clear all
               </button>
@@ -1061,21 +1061,21 @@ export default function AdminDashboard() {
               <button
                 onClick={() => { void fetchAppointments(page, debouncedSearch, facilityFilter, dateFilter, statusFilter, yakapOnly) }}
                 disabled={loading}
-                className="px-3 py-1.5 border border-line rounded-lg disabled:opacity-50 hover:bg-soft font-medium text-ink transition-colors"
+                className="btn btn-sm btn-secondary"
               >
                 {loading ? 'Loading…' : 'Refresh'}
               </button>
               <button
                 onClick={() => setPage(p => Math.max(p - 1, 1))}
                 disabled={page <= 1 || loading}
-                className="px-3 py-1.5 border border-line rounded-lg disabled:opacity-50 hover:bg-soft font-medium text-ink transition-colors"
+                className="btn btn-sm btn-secondary"
               >
                 Prev
               </button>
               <button
                 onClick={() => setPage(p => (filteredAppointments.length === PAGE_SIZE ? p + 1 : p))}
                 disabled={filteredAppointments.length < PAGE_SIZE || loading}
-                className="px-3 py-1.5 border border-line rounded-lg disabled:opacity-50 hover:bg-soft font-medium text-ink transition-colors"
+                className="btn btn-sm btn-secondary"
               >
                 Next
               </button>
@@ -1086,60 +1086,60 @@ export default function AdminDashboard() {
         {/* Appointments: cards on mobile */}
         <div className="space-y-3 md:hidden">
           {filteredAppointments.length === 0 ? (
-            <div className="bg-white rounded-2xl shadow-sm border border-line p-8 text-center">
-              <p className="font-semibold text-navy">No appointments found</p>
+            <div className="card p-8 text-center">
+              <p className="font-semibold text-ink">No appointments found</p>
               <p className="text-sm text-muted mt-0.5">Try adjusting your search or filters.</p>
             </div>
           ) : (
             filteredAppointments.map((appointment) => (
-              <div key={appointment.id} className="bg-white rounded-2xl shadow-sm border border-line p-4">
+              <div key={appointment.id} className="card p-4">
                 <div className="flex justify-between items-start gap-2 mb-2">
                   <div>
                     <button
                       onClick={() => openDetails(appointment)}
-                      className="font-semibold text-brand underline underline-offset-2 decoration-brand/30 text-left hover:text-brand-dark"
+                      className="font-semibold text-brand underline underline-offset-2 decoration-brand/30 text-left hover:text-brand-dark break-words"
                     >
                       {appointment.patient_name}
                     </button>
                     <p className="text-sm text-muted">Age {appointment.age}{appointment.birthdate ? ` · Born ${appointment.birthdate}` : ''}{appointment.contact_number ? ` · ${appointment.contact_number}` : ''}</p>
                   </div>
-                  <span className="flex flex-col items-end gap-1">
-                    <span className={`px-2 py-1 text-xs font-medium rounded-full ${
+                  <span className="flex flex-col items-end gap-1 shrink-0">
+                    <span className={`badge rounded-lg ${
                       appointment.yakap_registered
-                        ? 'bg-ok-surface text-ok'
-                        : 'bg-warn-surface text-warn'
+                        ? 'bg-ok-surface text-ok border-ok/30'
+                        : 'bg-warn-surface text-warn border-warn/30'
                     }`}>
                       YAKAP {appointment.yakap_registered ? 'YES' : 'NO'}
                     </span>
-                    <span className={`px-2 py-1 text-xs font-medium rounded-full capitalize ${STATUS_STYLES[appointment.status]}`}>
+                    <span className={`badge rounded-lg capitalize ${STATUS_STYLES[appointment.status]}`}>
                       {appointment.status}
                     </span>
                   </span>
                 </div>
                 <div className="space-y-1.5 text-sm text-muted">
                   <p className="flex items-center gap-1.5">
-                    <Calendar className="w-4 h-4 text-faint" />
+                    <Calendar className="w-4 h-4 text-muted" />
                     {formatDate(appointment.appointment_date)}
                   </p>
                   <p className="flex items-center gap-1.5">
-                    <MapPin className="w-4 h-4 text-faint" />
+                    <MapPin className="w-4 h-4 text-muted" />
                     {appointment.consultation_facility}
                   </p>
                   <p className="flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 text-faint" />
+                    <Clock className="w-4 h-4 text-muted" />
                     Booked {formatDateTime(appointment.created_at)}
                   </p>
                 </div>
-                <div className="mt-2 pt-2 border-t border-line/70">
-                  <p className="text-xs text-muted mb-1">Tests</p>
+                <div className="mt-2 pt-2 border-t border-line">
+                  <p className="text-xs font-semibold text-muted mb-1">Tests</p>
                   <div className="flex flex-wrap gap-1">
                     {appointment.selected_tests.map(test => (
-                      <span key={test} className="px-2 py-0.5 bg-soft text-brand text-xs rounded-full font-medium">
+                      <span key={test} className="badge rounded-lg bg-soft text-brand border-line">
                         {test}
                       </span>
                     ))}
                   </div>
-                  <p className="mt-2 text-xs font-mono text-faint break-all">{appointment.id}</p>
+                  <p className="mt-2 text-xs font-mono text-muted break-all">{appointment.id}</p>
                 </div>
               </div>
             ))
@@ -1147,101 +1147,101 @@ export default function AdminDashboard() {
         </div>
 
         {/* Appointments Table (desktop) */}
-        <div className="hidden md:block bg-white rounded-2xl shadow-sm border border-line overflow-hidden">
+        <div className="hidden md:block card overflow-hidden">
           <div className="slim-scroll overflow-auto max-h-[68vh]">
-            <table className="w-full">
-              <thead className="bg-page/90 backdrop-blur sticky top-0 z-[1] shadow-[0_1px_0_0_#dce6f0]">
+            <table className="table-auto w-full">
+              <thead className="bg-page sticky top-0 z-[1] border-b border-line">
                 <tr>
-                  <th className="px-6 py-3 text-left text-[11px] font-semibold text-muted uppercase tracking-wider">
+                  <th className="table-head">
                     <User className="inline w-4 h-4 mr-1" />
                     Patient
                   </th>
-                  <th className="px-6 py-3 text-left text-[11px] font-semibold text-muted uppercase tracking-wider">
+                  <th className="table-head">
                     Age
                   </th>
-                  <th className="px-6 py-3 text-left text-[11px] font-semibold text-muted uppercase tracking-wider whitespace-nowrap">
+                  <th className="table-head">
                     Birthday
                   </th>
-                  <th className="px-6 py-3 text-left text-[11px] font-semibold text-muted uppercase tracking-wider whitespace-nowrap">
+                  <th className="table-head">
                     <Calendar className="inline w-4 h-4 mr-1" />
                     Appointment Date
                   </th>
-                  <th className="px-6 py-3 text-left text-[11px] font-semibold text-muted uppercase tracking-wider">
+                  <th className="table-head">
                     <MapPin className="inline w-4 h-4 mr-1" />
                     Facility
                   </th>
-                  <th className="px-6 py-3 text-left text-[11px] font-semibold text-muted uppercase tracking-wider">
+                  <th className="table-head">
                     YAKAP
                   </th>
-                  <th className="px-6 py-3 text-left text-[11px] font-semibold text-muted uppercase tracking-wider">
+                  <th className="table-head">
                     Status
                   </th>
-                  <th className="px-6 py-3 text-left text-[11px] font-semibold text-muted uppercase tracking-wider">
+                  <th className="table-head">
                     Tests
                   </th>
-                  <th className="px-6 py-3 text-left text-[11px] font-semibold text-muted uppercase tracking-wider">
+                  <th className="table-head">
                     <Clock className="inline w-4 h-4 mr-1" />
                     Booked
                   </th>
-                  <th className="px-6 py-3 text-left text-[11px] font-semibold text-muted uppercase tracking-wider">
+                  <th className="table-head">
                     Appointment ID
                   </th>
                 </tr>
               </thead>
-              <tbody className="bg-white divide-y divide-line/70">
+              <tbody className="bg-white divide-y divide-line">
                 {filteredAppointments.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-6 py-12 text-center">
-                      <p className="font-semibold text-navy">No appointments found</p>
+                    <td colSpan={10} className="px-3 py-12 text-center">
+                      <p className="font-semibold text-ink">No appointments found</p>
                       <p className="text-sm text-muted mt-0.5">Try adjusting your search or filters.</p>
                     </td>
                   </tr>
                 ) : (
                   filteredAppointments.map((appointment) => (
-                    <tr key={appointment.id} className="odd:bg-white even:bg-page/60 hover:bg-soft/60 transition-colors">
-                      <td className="px-6 py-4 whitespace-nowrap">
+                    <tr key={appointment.id} className="hover:bg-soft/60 transition-colors">
+                      <td className="px-3 py-2.5 min-w-0">
                         <button
                           onClick={() => openDetails(appointment)}
-                          className="text-sm font-semibold text-brand underline underline-offset-2 decoration-brand/30 hover:text-brand-dark"
+                          className="text-sm font-semibold text-brand underline underline-offset-2 decoration-brand/30 hover:text-brand-dark text-left break-words"
                         >
                           {appointment.patient_name}
                         </button>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm text-muted">{appointment.age}</div>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <div className="text-sm text-muted tabular-nums">{appointment.age}</div>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm text-muted">{appointment.birthdate || '—'}</div>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <div className="text-sm text-muted tabular-nums">{appointment.birthdate || '—'}</div>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
+                      <td className="px-3 py-2.5 whitespace-nowrap">
                         <div className="text-sm text-ink">{formatDate(appointment.appointment_date)}</div>
                       </td>
-                      <td className="px-4 py-4">
-                        <div className="text-sm text-muted max-w-[12rem] truncate" title={appointment.consultation_facility}>{appointment.consultation_facility}</div>
+                      <td className="px-3 py-2.5 min-w-0">
+                        <div className="text-sm text-muted max-w-[12rem] break-words" title={appointment.consultation_facility}>{appointment.consultation_facility}</div>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className={`px-2 py-1 text-xs font-medium rounded-full ${
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <span className={`badge rounded-lg ${
                           appointment.yakap_registered
-                            ? 'bg-ok-surface text-ok'
-                            : 'bg-warn-surface text-warn'
+                            ? 'bg-ok-surface text-ok border-ok/30'
+                            : 'bg-warn-surface text-warn border-warn/30'
                         }`}>
                           {appointment.yakap_registered ? 'YES' : 'NO'}
                         </span>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className={`px-2 py-1 text-xs font-medium rounded-full capitalize ${STATUS_STYLES[appointment.status]}`}>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <span className={`badge rounded-lg capitalize ${STATUS_STYLES[appointment.status]}`}>
                           {appointment.status}
                         </span>
                       </td>
-                      <td className="px-4 py-4">
-                        <div className="text-sm text-muted max-w-[10rem] truncate" title={appointment.selected_tests.join(', ')}>
+                      <td className="px-3 py-2.5 min-w-0">
+                        <div className="text-sm text-muted max-w-[10rem] break-words" title={appointment.selected_tests.join(', ')}>
                           {appointment.selected_tests.join(', ')}
                         </div>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
+                      <td className="px-3 py-2.5 whitespace-nowrap">
                         <div className="text-sm text-muted">{formatDateTime(appointment.created_at)}</div>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
+                      <td className="px-3 py-2.5 whitespace-nowrap">
                         <div className="text-sm font-mono text-ink" title={appointment.id}>{appointment.id.slice(0, 8)}…</div>
                       </td>
                     </tr>
@@ -1255,18 +1255,18 @@ export default function AdminDashboard() {
         {/* Patient Detail Modal */}
         {selectedAppointment && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-navy/40 p-4"
             onClick={closeDetails}
           >
             <div
-              className="bg-white rounded-2xl shadow-2xl ring-1 ring-navy/10 w-full max-w-lg max-h-[90vh] overflow-y-auto slim-scroll animate-fade-up"
+              className="panel w-full max-w-lg max-h-[90vh] overflow-y-auto slim-scroll animate-fade-up"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-start justify-between gap-3 p-5 border-b border-line bg-page/90 backdrop-blur rounded-t-2xl sticky top-0 z-10">
+              <div className="flex items-start justify-between gap-3 p-5 border-b border-line bg-white rounded-t-3xl sticky top-0 z-10">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-xl font-extrabold tracking-tight text-navy break-words">{selectedAppointment.patient_name}</h2>
-                    <span className={`px-2 py-0.5 text-xs font-semibold rounded-full capitalize ${STATUS_STYLES[selectedAppointment.status]}`}>
+                    <h2 className="text-xl font-semibold text-ink break-words">{selectedAppointment.patient_name}</h2>
+                    <span className={`badge rounded-lg capitalize ${STATUS_STYLES[selectedAppointment.status]}`}>
                       {selectedAppointment.status}
                     </span>
                   </div>
@@ -1274,7 +1274,7 @@ export default function AdminDashboard() {
                 </div>
                 <button
                   onClick={closeDetails}
-                  className="p-2 rounded-lg text-muted hover:bg-line/60 hover:text-ink transition-colors"
+                  className="btn btn-ghost p-2"
                   aria-label="Close details"
                 >
                   <X className="w-5 h-5" />
@@ -1284,62 +1284,62 @@ export default function AdminDashboard() {
               <div className="p-5 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="flex items-start gap-2">
-                    <User className="w-4 h-4 text-faint mt-0.5" />
+                    <User className="w-4 h-4 text-muted mt-0.5" />
                     <div>
-                      <p className="text-xs text-muted uppercase">Last Name</p>
+                      <p className="text-xs font-semibold text-muted">Last Name</p>
                       <p className="text-sm font-medium text-ink">{selectedAppointment.last_name || '—'}</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-2">
-                    <User className="w-4 h-4 text-faint mt-0.5" />
+                    <User className="w-4 h-4 text-muted mt-0.5" />
                     <div>
-                      <p className="text-xs text-muted uppercase">First Name</p>
+                      <p className="text-xs font-semibold text-muted">First Name</p>
                       <p className="text-sm font-medium text-ink">{selectedAppointment.first_name || '—'}</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-2">
-                    <User className="w-4 h-4 text-faint mt-0.5" />
+                    <User className="w-4 h-4 text-muted mt-0.5" />
                     <div>
-                      <p className="text-xs text-muted uppercase">Middle Name</p>
+                      <p className="text-xs font-semibold text-muted">Middle Name</p>
                       <p className="text-sm font-medium text-ink">{selectedAppointment.middle_name || '—'}</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-2">
-                    <Calendar className="w-4 h-4 text-faint mt-0.5" />
+                    <Calendar className="w-4 h-4 text-muted mt-0.5" />
                     <div>
-                      <p className="text-xs text-muted uppercase">Birthday</p>
+                      <p className="text-xs font-semibold text-muted">Birthday</p>
                       <p className="text-sm font-medium text-ink">{selectedAppointment.birthdate ? `${selectedAppointment.birthdate} (Age ${selectedAppointment.age})` : `Age ${selectedAppointment.age}`}</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-2">
-                    <Phone className="w-4 h-4 text-faint mt-0.5" />
+                    <Phone className="w-4 h-4 text-muted mt-0.5" />
                     <div>
-                      <p className="text-xs text-muted uppercase">Contact Number</p>
+                      <p className="text-xs font-semibold text-muted">Contact Number</p>
                       <p className="text-sm font-medium text-ink">{selectedAppointment.contact_number || '—'}</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-2">
-                    <Calendar className="w-4 h-4 text-faint mt-0.5" />
+                    <Calendar className="w-4 h-4 text-muted mt-0.5" />
                     <div>
-                      <p className="text-xs text-muted uppercase">Appointment Date</p>
+                      <p className="text-xs font-semibold text-muted">Appointment Date</p>
                       <p className="text-sm font-medium text-ink">{formatDate(selectedAppointment.appointment_date)}</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-2 sm:col-span-2">
-                    <MapPin className="w-4 h-4 text-faint mt-0.5" />
+                    <MapPin className="w-4 h-4 text-muted mt-0.5" />
                     <div>
-                      <p className="text-xs text-muted uppercase">Health Facility Where Consulted</p>
+                      <p className="text-xs font-semibold text-muted">Health Facility Where Consulted</p>
                       <p className="text-sm font-medium text-ink">{selectedAppointment.consultation_facility}</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-2">
-                    <HeartHandshake className="w-4 h-4 text-faint mt-0.5" />
+                    <HeartHandshake className="w-4 h-4 text-muted mt-0.5" />
                     <div>
-                      <p className="text-xs text-muted uppercase">YAKAP Registered</p>
-                      <span className={`inline-block mt-0.5 px-2 py-0.5 text-xs font-medium rounded-full ${
+                      <p className="text-xs font-semibold text-muted">YAKAP Registered</p>
+                      <span className={`badge rounded-lg mt-0.5 ${
                         selectedAppointment.yakap_registered
-                          ? 'bg-ok-surface text-ok'
-                          : 'bg-warn-surface text-warn'
+                          ? 'bg-ok-surface text-ok border-ok/30'
+                          : 'bg-warn-surface text-warn border-warn/30'
                       }`}>
                         {selectedAppointment.yakap_registered ? 'YES' : 'NO'}
                       </span>
@@ -1347,29 +1347,29 @@ export default function AdminDashboard() {
                   </div>
                   {selectedAppointment.yakap_registered && selectedAppointment.yakap_facility && (
                     <div className="flex items-start gap-2">
-                      <MapPin className="w-4 h-4 text-faint mt-0.5" />
+                      <MapPin className="w-4 h-4 text-muted mt-0.5" />
                       <div>
-                        <p className="text-xs text-muted uppercase">YAKAP Facility</p>
+                        <p className="text-xs font-semibold text-muted">YAKAP Facility</p>
                         <p className="text-sm font-medium text-ink">{selectedAppointment.yakap_facility}</p>
                       </div>
                     </div>
                   )}
                   <div className="flex items-start gap-2">
-                    <Clock className="w-4 h-4 text-faint mt-0.5" />
+                    <Clock className="w-4 h-4 text-muted mt-0.5" />
                     <div>
-                      <p className="text-xs text-muted uppercase">Booked At</p>
+                      <p className="text-xs font-semibold text-muted">Booked At</p>
                       <p className="text-sm font-medium text-ink">{formatDateTime(selectedAppointment.created_at)}</p>
                     </div>
                   </div>
                 </div>
 
                 <div>
-                  <p className="text-xs text-muted uppercase mb-1.5 flex items-center gap-1">
+                  <p className="text-xs font-semibold text-muted mb-1.5 flex items-center gap-1">
                     <FlaskConical className="w-3.5 h-3.5" /> Laboratory Tests
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {selectedAppointment.selected_tests.map(test => (
-                      <span key={test} className="px-2.5 py-1 bg-soft text-brand text-xs font-medium rounded-full">
+                      <span key={test} className="badge rounded-lg bg-soft text-brand border-line">
                         {test}
                       </span>
                     ))}
@@ -1377,14 +1377,14 @@ export default function AdminDashboard() {
                 </div>
 
                 <div>
-                  <p className="text-xs text-muted uppercase mb-1.5">Status</p>
+                  <p className="text-xs font-semibold text-muted mb-1.5">Status</p>
                   <div className="flex flex-wrap gap-1.5">
                     {APPOINTMENT_STATUSES.map(s => (
                       <button
                         key={s}
                         onClick={() => handleStatusChange(s)}
                         disabled={updatingStatus || selectedAppointment.status === s}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-full capitalize border disabled:opacity-60 transition-colors ${
+                        className={`btn btn-sm rounded-lg capitalize border disabled:opacity-60 ${
                           selectedAppointment.status === s
                             ? STATUS_STYLES[s] + ' border-transparent'
                             : 'bg-white text-muted border-line hover:bg-soft'
@@ -1404,7 +1404,7 @@ export default function AdminDashboard() {
                 )}
 
                 <div>
-                  <p className="text-xs text-muted uppercase mb-1 flex items-center gap-1">
+                  <p className="text-xs font-semibold text-muted mb-1 flex items-center gap-1">
                     <Hash className="w-3.5 h-3.5" /> Appointment ID
                   </p>
                   <p className="text-sm font-mono text-ink break-all">{selectedAppointment.id}</p>
@@ -1412,40 +1412,40 @@ export default function AdminDashboard() {
 
                 {editing ? (
                   <div className="p-4 bg-page rounded-xl space-y-3">
-                    <p className="text-sm font-semibold text-navy flex items-center gap-1.5">
+                    <p className="text-sm font-semibold text-ink flex items-center gap-1.5">
                       <Pencil className="w-4 h-4" /> Edit appointment
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <label className="text-sm text-ink">Last name
-                        <input value={editForm.last_name} onChange={(e) => setEditForm(f => ({ ...f, last_name: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-line rounded-xl text-ink bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20" />
+                      <label className="text-xs font-semibold text-muted">Last name
+                        <input value={editForm.last_name} onChange={(e) => setEditForm(f => ({ ...f, last_name: e.target.value }))} className="field field-sm mt-1" />
                       </label>
-                      <label className="text-sm text-ink">First name
-                        <input value={editForm.first_name} onChange={(e) => setEditForm(f => ({ ...f, first_name: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-line rounded-xl text-ink bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20" />
+                      <label className="text-xs font-semibold text-muted">First name
+                        <input value={editForm.first_name} onChange={(e) => setEditForm(f => ({ ...f, first_name: e.target.value }))} className="field field-sm mt-1" />
                       </label>
-                      <label className="text-sm text-ink">Middle name
-                        <input value={editForm.middle_name} onChange={(e) => setEditForm(f => ({ ...f, middle_name: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-line rounded-xl text-ink bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20" placeholder="Optional" />
+                      <label className="text-xs font-semibold text-muted">Middle name
+                        <input value={editForm.middle_name} onChange={(e) => setEditForm(f => ({ ...f, middle_name: e.target.value }))} className="field field-sm mt-1" placeholder="Optional" />
                       </label>
-                      <label className="text-sm text-ink">Birthday
-                        <input type="date" value={editForm.birthdate} onChange={(e) => setEditForm(f => ({ ...f, birthdate: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-line rounded-xl text-ink bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20" />
+                      <label className="text-xs font-semibold text-muted">Birthday
+                        <input type="date" value={editForm.birthdate} onChange={(e) => setEditForm(f => ({ ...f, birthdate: e.target.value }))} className="field field-sm mt-1" />
                       </label>
-                      <label className="text-sm text-ink">Contact number
-                        <input type="tel" value={editForm.contact_number} onChange={(e) => setEditForm(f => ({ ...f, contact_number: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-line rounded-xl text-ink bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20" placeholder="e.g. 0917 123 4567" />
+                      <label className="text-xs font-semibold text-muted">Contact number
+                        <input type="tel" value={editForm.contact_number} onChange={(e) => setEditForm(f => ({ ...f, contact_number: e.target.value }))} className="field field-sm mt-1" placeholder="e.g. 0917 123 4567" />
                       </label>
-                      <label className="text-sm text-ink">Facility
-                        <select value={editForm.consultation_facility} onChange={(e) => setEditForm(f => ({ ...f, consultation_facility: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-line rounded-xl text-ink bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20">
+                      <label className="text-xs font-semibold text-muted">Facility
+                        <select value={editForm.consultation_facility} onChange={(e) => setEditForm(f => ({ ...f, consultation_facility: e.target.value }))} className="field field-sm mt-1">
                           {HEALTH_FACILITIES.map(f => (<option key={f} value={f}>{f}</option>))}
                         </select>
                       </label>
-                      <label className="text-sm text-ink">Date
-                        <input type="date" value={editForm.appointment_date} onChange={(e) => setEditForm(f => ({ ...f, appointment_date: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-line rounded-xl text-ink bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20" />
+                      <label className="text-xs font-semibold text-muted">Date
+                        <input type="date" value={editForm.appointment_date} onChange={(e) => setEditForm(f => ({ ...f, appointment_date: e.target.value }))} className="field field-sm mt-1" />
                       </label>
                     </div>
                     {editError && <p className="text-sm text-danger">{editError}</p>}
                     <div className="flex gap-2">
-                      <button onClick={handleSaveEdit} disabled={savingEdit} className="flex-1 px-4 py-2.5 bg-brand text-white rounded-xl hover:bg-brand-dark disabled:opacity-60 font-medium transition-colors">
+                      <button onClick={handleSaveEdit} disabled={savingEdit} className="btn btn-primary flex-1">
                         {savingEdit ? 'Saving…' : 'Save changes'}
                       </button>
-                      <button onClick={() => setEditing(false)} disabled={savingEdit} className="flex-1 px-4 py-2.5 bg-white border border-line rounded-xl hover:bg-soft font-medium transition-colors">
+                      <button onClick={() => setEditing(false)} disabled={savingEdit} className="btn btn-secondary flex-1">
                         Cancel
                       </button>
                     </div>
@@ -1465,7 +1465,7 @@ export default function AdminDashboard() {
                     <button
                       onClick={handleDelete}
                       disabled={deleting}
-                      className="flex-1 inline-flex items-center justify-center px-4 py-2.5 bg-danger text-white rounded-xl hover:bg-danger/90 disabled:opacity-60 font-medium transition-colors"
+                      className="btn btn-danger flex-1"
                     >
                       <Trash2 className="w-4 h-4 mr-2" />
                       {deleting ? 'Deleting…' : 'Confirm Delete'}
@@ -1473,7 +1473,7 @@ export default function AdminDashboard() {
                     <button
                       onClick={() => setConfirmingDelete(false)}
                       disabled={deleting}
-                      className="flex-1 px-4 py-2.5 bg-line/50 text-ink rounded-xl hover:bg-line font-medium transition-colors"
+                      className="btn btn-secondary flex-1"
                     >
                       Cancel
                     </button>
@@ -1482,21 +1482,21 @@ export default function AdminDashboard() {
                   <>
                     <button
                       onClick={openEdit}
-                      className="flex-1 inline-flex items-center justify-center px-4 py-2.5 bg-soft text-brand border border-brand/20 rounded-xl hover:bg-brand/10 font-medium transition-colors"
+                      className="btn btn-secondary flex-1"
                     >
                       <Pencil className="w-4 h-4 mr-2" />
                       Edit
                     </button>
                     <button
                       onClick={() => setConfirmingDelete(true)}
-                      className="flex-1 inline-flex items-center justify-center px-4 py-2.5 bg-danger-surface text-danger border border-danger/20 rounded-xl hover:bg-danger/10 font-medium transition-colors"
+                      className="btn btn-danger flex-1"
                     >
                       <Trash2 className="w-4 h-4 mr-2" />
                       Delete Record
                     </button>
                     <button
                       onClick={closeDetails}
-                      className="flex-1 px-4 py-2.5 bg-line/50 text-ink rounded-xl hover:bg-line font-medium transition-colors"
+                      className="btn btn-secondary flex-1"
                     >
                       Close
                     </button>

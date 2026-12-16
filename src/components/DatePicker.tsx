@@ -76,16 +76,16 @@ export default function DatePicker({
           <CalendarIcon className="w-5 h-5 text-brand" />
         </span>
         <div className="min-w-0">
-          <p className="text-[15px] font-bold text-navy leading-tight">
+          <p className="text-[15px] font-semibold text-ink leading-tight">
             Appointment date <span className="text-danger">*</span>
           </p>
-          <p className="text-xs text-muted truncate">
+          <p className="text-xs text-muted">
             Weekdays only · 8:00 AM onwards · PH holidays excluded.
           </p>
         </div>
       </div>
 
-      <p className="text-sm font-bold text-navy mt-4 mb-2">Choose your preferred date</p>
+      <p className="text-sm font-semibold text-navy mt-4 mb-2">Choose your preferred date</p>
       <div className="relative">
         <input
           type="text"
@@ -96,12 +96,12 @@ export default function DatePicker({
           onClick={() => {
             if (sel) setView({ y: sel.y, m0: sel.m0 })
           }}
-          className="w-full px-4 py-3.5 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20 text-base cursor-default"
+          className="field cursor-default"
         />
         <CalendarIcon className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
       </div>
 
-      <div className={`mt-4 rounded-2xl border border-line bg-white shadow-sm shadow-navy/5 p-3 sm:p-5 transition-opacity ${hydrated ? '' : 'opacity-60'}`}>
+      <div className={`mt-4 card p-3 sm:p-5 transition-opacity ${hydrated ? '' : 'opacity-60'}`}>
         <div className="flex items-center justify-between mb-3 sm:mb-4">
           <button
             type="button"
@@ -112,7 +112,7 @@ export default function DatePicker({
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
-          <p className="text-[15px] sm:text-[16px] font-bold text-navy">
+          <p className="text-[15px] sm:text-[16px] font-semibold text-ink">
             {MONTHS[view.m0]} {view.y}
           </p>
           <button
@@ -128,7 +128,7 @@ export default function DatePicker({
 
         <div className="grid grid-cols-7 gap-1 min-[380px]:gap-1.5 sm:gap-2" role="grid" aria-label={`${MONTHS[view.m0]} ${view.y}`}>
           {DOW.map(d => (
-            <span key={d} className="text-center text-[11px] sm:text-xs font-bold text-faint py-1.5">
+            <span key={d} className="text-center text-[11px] sm:text-xs font-semibold text-muted py-1.5">
               {d}
             </span>
           ))}
@@ -157,16 +157,16 @@ export default function DatePicker({
                 disabled={!hydrated || disabled}
                 title={blockTitle ?? holiday ?? (weekend ? 'Weekend — lab closed' : undefined)}
                 onClick={() => onChange(iso)}
-                className={`py-2.5 sm:py-3 min-h-[40px] rounded-xl border text-sm sm:text-[15px] tabular-nums transition-colors ${
+                className={`py-2.5 sm:py-3 min-h-[44px] rounded-xl border text-sm sm:text-[15px] tabular-nums transition-colors ${
                   selected
-                    ? 'bg-brand border-brand text-white font-bold shadow-sm shadow-brand/30'
+                    ? 'bg-brand border-brand text-white font-semibold shadow-sm'
                     : blockedDay
-                      ? 'bg-danger-surface border-danger/30 text-danger font-bold cursor-not-allowed'
+                      ? 'bg-danger-surface border-danger/40 text-danger font-semibold cursor-not-allowed'
                       : holiday
-                        ? 'bg-warn-surface border-warn/30 text-warn font-bold cursor-not-allowed'
+                        ? 'bg-warn-surface border-warn/40 text-warn font-semibold cursor-not-allowed'
                         : disabled
                           ? 'bg-disabled border-line text-disabled-text cursor-not-allowed'
-                          : `bg-white border-line text-ink hover:border-brand hover:bg-soft font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40${isToday ? ' font-bold border-brand/50' : ''}`
+                          : `bg-white border-line text-ink hover:border-brand hover:bg-soft font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40${isToday ? ' font-semibold border-brand' : ''}`
                 }`}
               >
                 {day}
@@ -177,19 +177,19 @@ export default function DatePicker({
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 sm:mt-4 pt-3 sm:pt-4 border-t border-line text-xs text-muted">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3.5 h-3.5 rounded-full bg-disabled border-line" />
+            <span className="w-3.5 h-3.5 rounded bg-disabled border border-line" />
             Weekend
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3.5 h-3.5 rounded-full bg-warn-surface border border-warn/30" />
+            <span className="w-3.5 h-3.5 rounded bg-warn-surface border border-warn/40" />
             PH holiday
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3.5 h-3.5 rounded-full bg-danger-surface border border-danger/30" />
+            <span className="w-3.5 h-3.5 rounded bg-danger-surface border border-danger/40" />
             Closed
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3.5 h-3.5 rounded-full bg-brand" />
+            <span className="w-3.5 h-3.5 rounded bg-brand" />
             Selected
           </span>
         </div>

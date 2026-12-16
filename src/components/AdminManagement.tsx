@@ -96,7 +96,7 @@ function roleLabel(role: AdminRole): string {
 
 function roleBadgeClass(role: AdminRole): string {
   return role === 'superadmin'
-    ? 'bg-amber-50 text-amber-800 border-amber-200'
+    ? 'bg-warn-surface text-warn border-warn/30'
     : 'bg-page text-muted border-line'
 }
 
@@ -361,16 +361,16 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
           clearOneTime()
           onClose()
         }}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-ink transition-colors mb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded-md px-1 py-0.5"
+        className="btn btn-ghost btn-sm mb-4 px-2 text-muted hover:text-ink"
       >
         <ArrowLeft className="w-4 h-4" />
         Back to dashboard
       </button>
 
-      <div className="bg-white border border-line rounded-2xl shadow-sm p-5 sm:p-6 mb-4">
+      <div className="card p-5 sm:p-6 mb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-extrabold tracking-tight text-navy">Manage admins</h2>
+            <h2 className="text-xl font-semibold tracking-tight text-navy">Manage admins</h2>
             <p className="text-sm text-muted mt-1">
               Create admin accounts, edit profiles, reset passwords and control access.
             </p>
@@ -383,7 +383,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
               setActionError('')
               setNotice('')
             }}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-brand text-white text-sm font-semibold rounded-xl hover:bg-brand-dark transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
+            className="btn btn-primary"
           >
             <UserPlus className="w-4 h-4" />
             {showCreate ? 'Cancel' : 'Create admin'}
@@ -394,7 +394,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
           <form onSubmit={handleCreate} className="mt-4 pt-4 border-t border-line space-y-3">
             <div className="grid sm:grid-cols-2 gap-3">
               <div>
-                <label htmlFor="new-admin-name" className="block text-[13px] font-semibold text-navy mb-1.5">
+                <label htmlFor="new-admin-name" className="label">
                   Full name
                 </label>
                 <input
@@ -404,12 +404,12 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                   maxLength={100}
                   value={createForm.fullName}
                   onChange={(e) => setCreateForm((f) => ({ ...f, fullName: e.target.value }))}
-                  className="w-full px-4 py-2.5 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20"
+                  className="field"
                   placeholder="Maria Santos"
                 />
               </div>
               <div>
-                <label htmlFor="new-admin-username" className="block text-[13px] font-semibold text-navy mb-1.5">
+                <label htmlFor="new-admin-username" className="label">
                   Username
                 </label>
                 <input
@@ -423,12 +423,12 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                   spellCheck={false}
                   value={createForm.username}
                   onChange={(e) => setCreateForm((f) => ({ ...f, username: e.target.value }))}
-                  className="w-full px-4 py-2.5 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20"
+                  className="field"
                   placeholder="maria.santos"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label htmlFor="new-admin-email" className="block text-[13px] font-semibold text-navy mb-1.5">
+                <label htmlFor="new-admin-email" className="label">
                   Email address
                 </label>
                 <input
@@ -437,12 +437,12 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                   required
                   value={createForm.email}
                   onChange={(e) => setCreateForm((f) => ({ ...f, email: e.target.value }))}
-                  className="w-full px-4 py-2.5 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20"
+                  className="field"
                   placeholder="staff@cho.gov.ph"
                 />
               </div>
               <div>
-                <label htmlFor="new-admin-password" className="block text-[13px] font-semibold text-navy mb-1.5">
+                <label htmlFor="new-admin-password" className="label">
                   Password
                 </label>
                 <input
@@ -453,12 +453,12 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                   autoComplete="new-password"
                   value={createForm.password}
                   onChange={(e) => setCreateForm((f) => ({ ...f, password: e.target.value }))}
-                  className="w-full px-4 py-2.5 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20"
+                  className="field"
                   placeholder="At least 12 characters"
                 />
               </div>
               <div>
-                <label htmlFor="new-admin-confirm" className="block text-[13px] font-semibold text-navy mb-1.5">
+                <label htmlFor="new-admin-confirm" className="label">
                   Confirm password
                 </label>
                 <input
@@ -471,7 +471,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                   onChange={(e) =>
                     setCreateForm((f) => ({ ...f, confirmPassword: e.target.value }))
                   }
-                  className="w-full px-4 py-2.5 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20"
+                  className="field"
                   placeholder="Re-enter the password"
                 />
               </div>
@@ -484,7 +484,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
               <button
                 type="submit"
                 disabled={creating}
-                className="px-4 py-2.5 min-h-[44px] bg-navy text-white text-sm font-semibold rounded-xl hover:bg-navy/90 transition-colors disabled:bg-disabled disabled:text-disabled-text disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                className="btn btn-primary"
               >
                 {creating ? 'Creating…' : 'Create admin'}
               </button>
@@ -494,17 +494,17 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
       </div>
 
       {notice && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl mb-4" role="status">
-          <p className="text-sm text-emerald-800">{notice}</p>
+        <div className="p-3 bg-ok-surface border border-ok/30 rounded-xl mb-4" role="status">
+          <p className="text-sm text-ok">{notice}</p>
         </div>
       )}
 
       {oneTime && (
-        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-5 mb-4" role="status">
+        <div className="card p-5 mb-4" role="status">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h3 className="font-bold text-amber-900">Temporary password reset</h3>
-              <p className="text-sm text-amber-800 mt-1">
+              <h3 className="font-semibold text-warn">Temporary password reset</h3>
+              <p className="text-sm text-muted mt-1">
                 Copy this password now. It is shown only once and cannot be recovered.
                 Share it securely with the recipient and require them to change it at
                 first login.
@@ -513,18 +513,18 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
             <button
               type="button"
               onClick={clearOneTime}
-              className="px-3 py-1.5 text-sm font-semibold text-amber-900 bg-white/70 border border-amber-300 rounded-lg hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40"
+              className="btn btn-sm btn-secondary"
             >
               Done
             </button>
           </div>
           <div className="mt-3 grid sm:grid-cols-2 gap-2">
-            <div className="bg-white rounded-xl border border-amber-200 px-3 py-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Email</p>
+            <div className="rounded-xl border border-line bg-white px-3 py-2">
+              <p className="text-xs font-semibold text-muted">Email</p>
               <p className="text-sm font-medium text-ink break-all">{oneTime.email}</p>
             </div>
-            <div className="bg-white rounded-xl border border-amber-200 px-3 py-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+            <div className="rounded-xl border border-line bg-white px-3 py-2">
+              <p className="text-xs font-semibold text-muted">
                 Temporary password
               </p>
               <p className="text-sm font-mono font-semibold text-ink break-all">{oneTime.password}</p>
@@ -533,7 +533,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
           <button
             type="button"
             onClick={copyCredential}
-            className="mt-3 inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-amber-900 bg-white border border-amber-300 rounded-lg hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40"
+            className="btn btn-sm btn-secondary mt-3"
           >
             {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
             {copied ? 'Copied' : 'Copy email and password'}
@@ -547,17 +547,17 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
         </div>
       )}
 
-      <div className="bg-white border border-line rounded-2xl shadow-sm overflow-hidden">
+      <div className="card overflow-hidden">
         <div className="px-5 py-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-bold text-navy">Admin accounts</h3>
-          <span className="text-xs text-muted">
+          <h3 className="font-semibold text-navy">Admin accounts</h3>
+          <span className="text-xs font-semibold text-muted whitespace-nowrap">
             {filteredUsers.length} of {users.length}
           </span>
         </div>
 
         <div className="px-4 sm:px-5 py-3 border-b border-line grid gap-2 sm:grid-cols-[1fr_auto_auto]">
           <div className="relative">
-            <Search className="w-4 h-4 text-faint absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
               value={search}
@@ -567,7 +567,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
               }}
               placeholder="Search name, username or email"
               aria-label="Search admins"
-              className="w-full pl-9 pr-3 py-2 border border-line rounded-xl text-sm text-ink bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20"
+              className="field field-sm pl-9 pr-3"
             />
           </div>
           <select
@@ -577,7 +577,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
               setPage(1)
             }}
             aria-label="Filter by status"
-            className="px-3 py-2 border border-line rounded-xl text-sm text-ink bg-white outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
+            className="field field-sm"
           >
             <option value="all">All statuses</option>
             <option value="active">Active</option>
@@ -590,7 +590,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
               setPage(1)
             }}
             aria-label="Filter by role"
-            className="px-3 py-2 border border-line rounded-xl text-sm text-ink bg-white outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
+            className="field field-sm"
           >
             <option value="all">All roles</option>
             <option value="admin">Admin</option>
@@ -614,7 +614,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
             <button
               type="button"
               onClick={() => void load()}
-              className="px-3 py-2 text-sm font-semibold text-brand hover:text-brand-dark transition-colors"
+              className="btn btn-sm btn-secondary"
             >
               Try again
             </button>
@@ -635,26 +635,26 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="font-semibold text-navy break-all">{displayName(user)}</p>
                         <span
-                          className={`px-2 py-0.5 text-[11px] font-bold rounded-full border ${roleBadgeClass(user.role)}`}
+                          className={`badge rounded-lg ${roleBadgeClass(user.role)}`}
                         >
                           {roleLabel(user.role)}
                         </span>
                         {isSelf && (
-                          <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-brand/10 text-brand border border-brand/20">
+                          <span className="badge rounded-lg bg-brand/10 text-brand border-brand/20">
                             You
                           </span>
                         )}
                         <span
-                          className={`px-2 py-0.5 text-[11px] font-bold rounded-full border ${
+                          className={`badge rounded-lg ${
                             user.isActive
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              ? 'bg-ok-surface text-ok border-ok/30'
                               : 'bg-danger-surface text-danger border-danger/30'
                           }`}
                         >
                           {user.isActive ? 'Active' : 'Inactive'}
                         </span>
                         {user.mustChangePassword && (
-                          <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                          <span className="badge rounded-lg bg-warn-surface text-warn border-warn/30">
                             Temp password
                           </span>
                         )}
@@ -663,7 +663,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                         {user.username ? `@${user.username} · ` : ''}
                         {user.email}
                       </p>
-                      <p className="text-xs text-faint mt-1">
+                      <p className="text-xs text-muted mt-1">
                         Created {formatDate(user.createdAt)} · Last login {formatDate(user.lastLoginAt)}
                       </p>
                     </div>
@@ -673,9 +673,9 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                         type="button"
                         onClick={() => (editing ? setEditingEmail(null) : startEdit(user))}
                         disabled={saving}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-ink bg-page border border-line rounded-lg hover:bg-line/40 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
+                        className="btn btn-sm btn-secondary"
                       >
-                        <Pencil className="w-3.5 h-3.5" />
+                        <Pencil className="w-4 h-4" />
                         Edit
                       </button>
                       {!isSelf && (
@@ -689,9 +689,9 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                               setConfirmAction({ email: user.email, action: 'reset' })
                             }}
                             disabled={saving}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-ink bg-page border border-line rounded-lg hover:bg-line/40 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
+                            className="btn btn-sm btn-secondary"
                           >
-                            <KeyRound className="w-3.5 h-3.5" />
+                            <KeyRound className="w-4 h-4" />
                             Reset password
                           </button>
                           <button
@@ -707,20 +707,20 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                               }
                             }}
                             disabled={saving}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 ${
+                            className={`btn btn-sm btn-secondary ${
                               user.isActive
-                                ? 'text-danger bg-danger-surface border-danger/30 hover:bg-danger/10'
-                                : 'text-emerald-800 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
+                                ? 'text-danger hover:bg-danger-surface hover:border-danger/40'
+                                : 'text-ok hover:bg-ok-surface hover:border-ok/40'
                             }`}
                           >
                             {user.isActive ? (
                               <>
-                                <UserX className="w-3.5 h-3.5" />
+                                <UserX className="w-4 h-4" />
                                 Deactivate
                               </>
                             ) : (
                               <>
-                                <UserCheck className="w-3.5 h-3.5" />
+                                <UserCheck className="w-4 h-4" />
                                 Reactivate
                               </>
                             )}
@@ -733,12 +733,12 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                   {editing && (
                     <form
                       onSubmit={(event) => void handleEditSave(event, user.email)}
-                      className="mt-3 p-3 rounded-xl border border-line bg-page/60 grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
+                      className="mt-3 p-3 rounded-xl border border-line bg-soft grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
                     >
                       <div>
                         <label
                           htmlFor={`edit-name-${user.email}`}
-                          className="block text-[11px] font-semibold uppercase tracking-wide text-muted mb-1"
+                          className="label"
                         >
                           Full name
                         </label>
@@ -751,13 +751,13 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                           onChange={(e) =>
                             setEditForm((f) => ({ ...f, fullName: e.target.value }))
                           }
-                          className="w-full px-3 py-2 border border-line rounded-lg text-sm text-ink bg-white outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
+                          className="field field-sm"
                         />
                       </div>
                       <div>
                         <label
                           htmlFor={`edit-username-${user.email}`}
-                          className="block text-[11px] font-semibold uppercase tracking-wide text-muted mb-1"
+                          className="label"
                         >
                           Username
                         </label>
@@ -774,14 +774,14 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                           onChange={(e) =>
                             setEditForm((f) => ({ ...f, username: e.target.value }))
                           }
-                          className="w-full px-3 py-2 border border-line rounded-lg text-sm text-ink bg-white outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
+                          className="field field-sm"
                         />
                       </div>
                       <div className="flex gap-2">
                         <button
                           type="submit"
                           disabled={saving}
-                          className="px-3 py-2 text-xs font-bold text-white bg-brand rounded-lg hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                          className="btn btn-sm btn-primary"
                         >
                           {saving ? 'Saving…' : 'Save'}
                         </button>
@@ -789,9 +789,9 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                           type="button"
                           onClick={() => setEditingEmail(null)}
                           disabled={saving}
-                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-muted bg-white border border-line rounded-lg hover:text-ink disabled:opacity-50 transition-colors"
+                          className="btn btn-sm btn-secondary"
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <X className="w-4 h-4" />
                           Cancel
                         </button>
                       </div>
@@ -816,7 +816,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                             }
                           }}
                           disabled={saving}
-                          className="px-3 py-1.5 text-xs font-bold text-white bg-danger rounded-lg hover:bg-danger/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                          className="btn btn-sm btn-danger"
                         >
                           {saving ? 'Working…' : 'Confirm'}
                         </button>
@@ -824,7 +824,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                           type="button"
                           onClick={() => setConfirmAction(null)}
                           disabled={saving}
-                          className="px-3 py-1.5 text-xs font-semibold text-muted bg-white border border-line rounded-lg hover:text-ink disabled:opacity-50 transition-colors"
+                          className="btn btn-sm btn-secondary"
                         >
                           Cancel
                         </button>
@@ -843,18 +843,18 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
               type="button"
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={currentPage <= 1}
-              className="px-3 py-1.5 text-xs font-semibold text-ink bg-page border border-line rounded-lg hover:bg-line/40 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="btn btn-sm btn-secondary"
             >
               Previous
             </button>
-            <span className="text-xs text-muted">
+            <span className="text-xs font-semibold text-muted whitespace-nowrap">
               Page {currentPage} of {pageCount}
             </span>
             <button
               type="button"
               onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
               disabled={currentPage >= pageCount}
-              className="px-3 py-1.5 text-xs font-semibold text-ink bg-page border border-line rounded-lg hover:bg-line/40 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="btn btn-sm btn-secondary"
             >
               Next
             </button>
@@ -862,9 +862,9 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
         )}
       </div>
 
-      <div className="bg-white border border-line rounded-2xl shadow-sm mt-4">
+      <div className="card mt-4">
         <div className="px-5 py-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-bold text-navy">
+          <h3 className="font-semibold text-navy">
             {showAudit ? 'Audit logs' : 'Recent admin activity'}
           </h3>
           <button
@@ -874,7 +874,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
               setShowAudit(next)
               if (next) void loadAudit()
             }}
-            className="px-3 py-1.5 text-xs font-semibold text-brand bg-brand/5 border border-brand/20 rounded-lg hover:bg-brand/10 transition-colors"
+            className="btn btn-sm btn-secondary text-brand"
           >
             {showAudit ? 'Show recent' : 'View audit logs'}
           </button>
@@ -896,7 +896,7 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
             <button
               type="button"
               onClick={() => void loadAudit()}
-              className="px-3 py-2 text-sm font-semibold text-brand hover:text-brand-dark transition-colors"
+              className="btn btn-sm btn-secondary"
             >
               Try again
             </button>
@@ -922,10 +922,10 @@ export default function AdminManagement({ currentEmail, onClose }: AdminManageme
                     <p className="text-xs text-muted mt-0.5 break-all">{entry.details}</p>
                   )}
                   {entry.ipAddress && (
-                    <p className="text-[11px] text-faint mt-0.5">IP {entry.ipAddress}</p>
+                    <p className="text-xs font-semibold text-muted mt-0.5">IP {entry.ipAddress}</p>
                   )}
                 </div>
-                <p className="text-xs text-faint whitespace-nowrap">{formatDate(entry.createdAt)}</p>
+                <p className="text-xs font-semibold text-muted whitespace-nowrap">{formatDate(entry.createdAt)}</p>
               </li>
             ))}
           </ul>

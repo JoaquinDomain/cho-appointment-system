@@ -77,14 +77,14 @@ export default function ChangePasswordModal({
   }
 
   const wrapperClass = forced
-    ? 'relative min-h-screen bg-gradient-to-br from-navy via-hero to-navy flex items-center justify-center p-4 overflow-hidden'
-    : 'fixed inset-0 z-50 bg-navy/60 backdrop-blur-sm flex items-center justify-center p-4'
+    ? 'relative min-h-screen bg-navy flex items-center justify-center p-4 overflow-hidden'
+    : 'fixed inset-0 z-50 bg-navy/40 flex items-center justify-center p-4 overflow-y-auto'
 
   return (
     <div className={wrapperClass}>
-      {forced && <div className="absolute inset-0 bg-dot-grid opacity-40" aria-hidden="true" />}
+      {forced && <div className="absolute inset-0 opacity-40" aria-hidden="true" />}
       <div
-        className="relative bg-white rounded-3xl shadow-2xl shadow-navy/30 p-6 sm:p-8 max-w-md w-full border border-line animate-fade-up"
+        className="panel relative w-full max-w-md max-h-[90vh] overflow-y-auto slim-scroll p-6 sm:p-8 animate-fade-up"
         role="dialog"
         aria-modal="true"
         aria-labelledby="change-password-title"
@@ -93,18 +93,18 @@ export default function ChangePasswordModal({
           <button
             type="button"
             onClick={onClose}
-            className="absolute top-4 right-4 p-2 rounded-lg text-muted hover:text-ink hover:bg-page transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+            className="btn btn-ghost p-2 absolute top-4 right-4 z-20"
             aria-label="Close"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         )}
 
-        <div className="text-center mb-6">
-          <div className="mx-auto w-14 h-14 rounded-2xl bg-brand flex items-center justify-center mb-4 shadow-lg shadow-brand/30">
+        <div className="sticky top-0 z-10 bg-white border-b border-line text-center mb-6 pb-4">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-brand flex items-center justify-center mb-4 shadow-lg">
             {success ? <Check className="w-7 h-7 text-white" /> : <KeyRound className="w-7 h-7 text-white" />}
           </div>
-          <h2 id="change-password-title" className="text-xl font-extrabold tracking-tight text-navy">
+          <h2 id="change-password-title" className="text-xl font-semibold tracking-tight text-navy">
             {success ? 'Password changed' : 'Change password'}
           </h2>
           <p className="text-muted text-sm mt-1 break-all">{email}</p>
@@ -112,15 +112,15 @@ export default function ChangePasswordModal({
 
         {success ? (
           <div className="space-y-4">
-            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
-              <p className="text-sm text-emerald-800">
+            <div className="p-3 bg-ok-surface border border-ok/30 rounded-xl">
+              <p className="text-sm text-ok">
                 Your password has been updated. Other signed-in sessions were signed out.
               </p>
             </div>
             <button
               type="button"
               onClick={onDone}
-              className="w-full px-4 py-3.5 min-h-[48px] bg-brand text-white rounded-xl hover:bg-brand-dark transition-colors font-bold text-base shadow-md shadow-brand/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
+              className="btn btn-primary btn-lg w-full"
             >
               {forced ? 'Continue to dashboard' : 'Done'}
             </button>
@@ -128,8 +128,8 @@ export default function ChangePasswordModal({
         ) : (
           <>
             {forced && (
-              <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-xl">
-                <p className="text-sm text-amber-900">
+              <div className="mb-4 p-3 bg-warn-surface border border-warn/30 rounded-xl">
+                <p className="text-sm text-warn">
                   Your temporary password must be changed before you can use the admin dashboard.
                 </p>
               </div>
@@ -137,7 +137,7 @@ export default function ChangePasswordModal({
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label htmlFor="current-password" className="block text-[13px] font-semibold text-navy mb-1.5">
+                <label htmlFor="current-password" className="label">
                   Current password
                 </label>
                 <input
@@ -147,12 +147,12 @@ export default function ChangePasswordModal({
                   autoComplete="current-password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
-                  className="w-full px-4 py-3 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20 text-base"
+                  className="field"
                   placeholder="Enter your current password"
                 />
               </div>
               <div>
-                <label htmlFor="new-password" className="block text-[13px] font-semibold text-navy mb-1.5">
+                <label htmlFor="new-password" className="label">
                   New password
                 </label>
                 <input
@@ -163,12 +163,12 @@ export default function ChangePasswordModal({
                   autoComplete="new-password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-4 py-3 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20 text-base"
+                  className="field"
                   placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
                 />
               </div>
               <div>
-                <label htmlFor="confirm-password" className="block text-[13px] font-semibold text-navy mb-1.5">
+                <label htmlFor="confirm-password" className="label">
                   Confirm new password
                 </label>
                 <input
@@ -179,7 +179,7 @@ export default function ChangePasswordModal({
                   autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full px-4 py-3 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20 text-base"
+                  className="field"
                   placeholder="Re-enter the new password"
                 />
               </div>
@@ -189,7 +189,7 @@ export default function ChangePasswordModal({
                   type="checkbox"
                   checked={showPasswords}
                   onChange={(e) => setShowPasswords(e.target.checked)}
-                  className="rounded border-line text-brand focus:ring-brand/30"
+                  className="w-4 h-4 accent-brand"
                 />
                 {showPasswords ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 Show passwords
@@ -204,7 +204,7 @@ export default function ChangePasswordModal({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full px-4 py-3.5 min-h-[48px] bg-brand text-white rounded-xl hover:bg-brand-dark transition-colors disabled:bg-disabled disabled:text-disabled-text disabled:cursor-not-allowed font-bold text-base shadow-md shadow-brand/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
+                className="btn btn-primary btn-lg w-full"
               >
                 {loading ? (
                   <span className="inline-flex items-center gap-2">
@@ -221,7 +221,7 @@ export default function ChangePasswordModal({
               <button
                 type="button"
                 onClick={onSignOut}
-                className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium text-muted hover:text-ink transition-colors rounded-xl hover:bg-page focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                className="btn btn-ghost w-full mt-3"
               >
                 <LogOut className="w-4 h-4" />
                 Sign out

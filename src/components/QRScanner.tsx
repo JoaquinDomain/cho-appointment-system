@@ -95,12 +95,12 @@ export default function QRScanner({ onScan, onClose }: QRScannerProps) {
   }, [retryKey])
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-line p-6">
+    <div className="card p-6">
       <div className="flex justify-between items-center mb-4">
-        <h3 className="text-lg font-semibold text-navy">QR Code Scanner</h3>
+        <h3 className="text-lg font-semibold text-ink">QR Code Scanner</h3>
         <button
           onClick={onClose}
-          className="p-2 hover:bg-line/60 rounded-full transition-colors"
+          className="btn btn-ghost p-2"
           aria-label="Close scanner"
         >
           <X className="w-5 h-5 text-muted" />
@@ -113,7 +113,7 @@ export default function QRScanner({ onScan, onClose }: QRScannerProps) {
         {!isScanning && !error && (
           <div className="absolute inset-0 flex items-center justify-center bg-page rounded-xl">
             <div className="text-center">
-              <Camera className="w-12 h-12 text-faint mx-auto mb-2" />
+              <Camera className="w-12 h-12 text-muted mx-auto mb-2" />
               <p className="text-sm text-muted">Initializing camera…</p>
             </div>
           </div>
@@ -125,7 +125,7 @@ export default function QRScanner({ onScan, onClose }: QRScannerProps) {
               <p className="text-danger">{error}</p>
               <button
                 onClick={() => { setError(''); setRetryKey(k => k + 1) }}
-                className="mt-2 px-4 py-2 bg-danger text-white rounded-xl hover:bg-danger/90 transition-colors text-sm font-semibold"
+                className="btn btn-sm btn-danger mt-2"
               >
                 Retry
               </button>
