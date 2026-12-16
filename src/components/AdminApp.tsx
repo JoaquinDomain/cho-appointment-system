@@ -113,7 +113,7 @@ export default function AdminApp() {
 
   if (checkingSession) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-navy via-hero to-navy flex items-center justify-center">
+      <div className="bg-navy min-h-screen flex items-center justify-center">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-white/80" role="status" aria-label="Checking session" />
       </div>
     )
@@ -121,9 +121,9 @@ export default function AdminApp() {
 
   if (!isAuthenticated) {
     return (
-      <div className="relative min-h-screen bg-gradient-to-br from-navy via-hero to-navy flex items-center justify-center p-4 overflow-hidden">
-        <div className="absolute inset-0 bg-dot-grid opacity-40" aria-hidden="true" />
-        <div className="relative bg-white rounded-3xl shadow-2xl shadow-navy/30 p-6 sm:p-8 max-w-md w-full border border-line animate-fade-up">
+      <div className="bg-navy min-h-screen flex items-center justify-center p-4">
+        <div className="absolute inset-0 hidden" aria-hidden="true" />
+        <div className="panel p-6 sm:p-8 max-w-md w-full animate-fade-up">
           <Link
             href="/"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-ink transition-colors mb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded-md px-1 py-0.5"
@@ -132,16 +132,16 @@ export default function AdminApp() {
             Back to Home
           </Link>
           <div className="text-center mb-6">
-            <div className="mx-auto w-16 h-16 rounded-2xl bg-brand flex items-center justify-center mb-4 shadow-lg shadow-brand/30">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-navy flex items-center justify-center mb-4">
               <ShieldCheck className="w-8 h-8 text-white" />
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-navy mb-1">CHO Admin Portal</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-navy mb-1">CHO Admin Portal</h1>
             <p className="text-muted text-sm">City Health Office &middot; Bacolod City</p>
           </div>
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label htmlFor="admin-email" className="block text-[13px] font-semibold text-navy mb-1.5">Email or username</label>
+              <label htmlFor="admin-email" className="label">Email or username</label>
               <input
                 id="admin-email"
                 type="text"
@@ -151,19 +151,19 @@ export default function AdminApp() {
                 spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-4 py-3 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20 text-base"
+                className="field"
                 placeholder="admin@cho.gov.ph or cho.admin"
               />
             </div>
             <div>
-              <label htmlFor="admin-password" className="block text-[13px] font-semibold text-navy mb-1.5">Password</label>
+              <label htmlFor="admin-password" className="label">Password</label>
               <input
                 id="admin-password"
                 type="password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-4 py-3 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20 text-base"
+                className="field"
                 placeholder="••••••••"
               />
             </div>
@@ -177,7 +177,7 @@ export default function AdminApp() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full px-4 py-3.5 min-h-[48px] bg-brand text-white rounded-xl hover:bg-brand-dark transition-colors disabled:bg-disabled disabled:text-disabled-text disabled:cursor-not-allowed font-bold text-base shadow-md shadow-brand/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
+              className="btn btn-primary btn-lg w-full"
             >
               {loading ? (
                 <span className="inline-flex items-center gap-2">
@@ -197,19 +197,19 @@ export default function AdminApp() {
               { icon: ShieldCheck, label: 'Records' },
             ].map(f => (
               <li key={f.label} className="rounded-xl bg-page border border-line px-2 py-2.5">
-                <f.icon className="w-4 h-4 mx-auto text-brand" />
-                <p className="text-[11px] font-semibold text-muted mt-1">{f.label}</p>
+                <f.icon className="w-4 h-4 mx-auto text-muted" />
+                <p className="text-xs font-semibold text-muted mt-1">{f.label}</p>
               </li>
             ))}
           </ul>
 
-          <p className="mt-4 text-center text-xs text-faint">
+          <p className="mt-4 text-center text-xs text-muted">
             Authorized CHO staff only
           </p>
           <p className="mt-1.5 text-center text-xs">
             <Link
               href="/privacy-policy"
-              className="text-faint hover:text-muted underline-offset-2 hover:underline"
+              className="text-muted hover:text-ink underline-offset-2 hover:underline"
             >
               Privacy Policy
             </Link>
@@ -232,15 +232,15 @@ export default function AdminApp() {
 
   return (
     <div className="min-h-screen bg-page">
-      <div className="bg-navy text-white px-4 sm:px-6 py-3 sticky top-0 z-10 shadow-md">
+      <div className="bg-navy text-white px-4 sm:px-6 py-3 sticky top-0 z-20 border-b border-white/10">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-brand flex items-center justify-center shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
               <ShieldCheck className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h1 className="text-base sm:text-lg font-bold leading-tight">CHO Admin Portal</h1>
-              <p className="text-[11px] text-white/60 leading-tight">
+              <h1 className="text-base sm:text-lg font-semibold leading-tight">CHO Admin Portal</h1>
+              <p className="text-xs text-white/70 leading-tight">
                 {fullName || username || email} &middot; {role === 'superadmin' ? 'Superadmin' : 'Admin'}
               </p>
             </div>
@@ -252,7 +252,7 @@ export default function AdminApp() {
                   setShowManageAdmins((open) => !open)
                   setShowPoster(false)
                 }}
-                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 bg-white/10 text-white text-sm font-medium rounded-xl hover:bg-white/20 transition-colors border border-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3 sm:px-4 min-h-[40px] text-sm font-semibold rounded-xl transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 ${showManageAdmins ? 'bg-white text-navy border-white' : 'bg-white/10 text-white border-white/15 hover:bg-white/20'}`}
               >
                 {showManageAdmins ? <LayoutDashboard className="w-4 h-4" /> : <Users className="w-4 h-4" />}
                 {showManageAdmins ? 'Dashboard' : 'Admins'}
@@ -263,21 +263,21 @@ export default function AdminApp() {
                 setShowPoster((poster) => !poster)
                 setShowManageAdmins(false)
               }}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 bg-brand text-white text-sm font-semibold rounded-xl hover:bg-brand-dark transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3 sm:px-4 min-h-[40px] text-sm font-semibold rounded-xl transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 ${showPoster ? 'bg-white text-navy border-white' : 'bg-white/10 text-white border-white/15 hover:bg-white/20'}`}
             >
               {showPoster ? <LayoutDashboard className="w-4 h-4" /> : <QrCode className="w-4 h-4" />}
               {showPoster ? 'Dashboard' : 'QR Poster'}
             </button>
             <button
               onClick={() => setShowChangePassword(true)}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 bg-white/10 text-white text-sm font-medium rounded-xl hover:bg-white/20 transition-colors border border-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3 sm:px-4 min-h-[40px] text-sm font-semibold rounded-xl transition-colors bg-white/10 text-white border border-white/15 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
             >
               <KeyRound className="w-4 h-4" />
               Password
             </button>
             <button
               onClick={handleLogout}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 bg-white/10 text-white text-sm font-medium rounded-xl hover:bg-white/20 transition-colors border border-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3 sm:px-4 min-h-[40px] text-sm font-semibold rounded-xl transition-colors bg-white/10 text-white border border-white/15 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
             >
               <LogOut className="w-4 h-4" />
               Logout

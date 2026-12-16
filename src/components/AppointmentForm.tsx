@@ -28,8 +28,7 @@ interface FormData {
   appointmentDate: string
 }
 
-const FIELD_CLASS =
-  'w-full px-4 py-3.5 border border-line rounded-xl text-ink placeholder:text-faint bg-white outline-none transition-all focus:border-brand focus:ring-2 focus:ring-brand/20 text-base'
+const FIELD_CLASS = 'field'
 
 function ageFromBirthdate(iso: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null
@@ -79,17 +78,17 @@ function StepCard({
   children: React.ReactNode
 }) {
   return (
-    <section className="bg-white rounded-2xl border border-line shadow-sm shadow-navy/5 overflow-hidden">
-      <div className="flex items-center gap-3 px-5 sm:px-6 py-4 border-b border-line/80">
+    <section className="card overflow-hidden">
+      <div className="flex items-center gap-3 px-5 sm:px-6 py-4 border-b border-line">
         <div
-          className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm font-bold shrink-0 transition-all ${
-            done ? 'bg-brand text-white shadow-sm shadow-brand/30' : 'bg-navy/10 text-navy'
+          className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm font-semibold shrink-0 transition-colors ${
+            done ? 'bg-brand text-white' : 'bg-soft text-navy'
           }`}
         >
-          {done ? <Check className="w-4.5 h-4.5" aria-label="Completed" /> : step}
+          {done ? <Check className="w-4 h-4" aria-label="Completed" /> : step}
         </div>
         <div className="flex-1 min-w-0">
-          <h3 className="text-[16px] font-semibold text-navy leading-tight">{title}</h3>
+          <h3 className="text-base font-semibold text-navy leading-tight">{title}</h3>
           {subtitle ? <p className="text-xs text-muted truncate">{subtitle}</p> : null}
         </div>
       </div>
@@ -111,25 +110,25 @@ function FastingGuide({
 }) {
   return (
     <div className="text-sm text-warn">
-      <p className="flex items-center gap-1.5 font-bold uppercase tracking-wide">
+      <p className="flex items-center gap-1.5 font-semibold">
         <AlertCircle className="w-4 h-4 shrink-0" />
         {title}
       </p>
       <ol className="mt-3 space-y-2">
         {rows.map(r => (
           <li key={r.time} className="flex items-center gap-2.5">
-            <span className="shrink-0 px-2.5 py-1 rounded-lg bg-warn text-white text-xs font-bold tabular-nums">
+            <span className="shrink-0 px-2.5 py-1 rounded-lg bg-warn text-white text-xs font-semibold tabular-nums">
               {r.time}
             </span>
             <span className="font-medium">{r.desc}</span>
           </li>
         ))}
       </ol>
-      <div className="mt-3 rounded-xl bg-warn-surface border border-warn/30 px-3 py-2.5">
-        <p className="font-bold">ABSOLUTELY NOTHING AFTERWARDS</p>
+      <div className="mt-3 rounded-lg border border-warn/30 px-3 py-2.5">
+        <p className="font-semibold">ABSOLUTELY NOTHING AFTERWARDS</p>
         <p className="italic text-warn">(WALA GID IMNUN OR KAUNON PAGKATAPOS)</p>
       </div>
-      <p className="mt-3 font-bold">{comeback}</p>
+      <p className="mt-3 font-semibold">{comeback}</p>
       <p className="italic text-warn">({comebackSub})</p>
     </div>
   )
@@ -184,8 +183,8 @@ function FastingNotice({ selectedTests }: { selectedTests: string[] }) {
     )
   }
   return (
-    <div className="rounded-2xl border border-warn/30 bg-warn-surface p-4 sm:p-5">
-      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-warn mb-2">
+    <div className="rounded-xl border border-line border-l-4 border-l-warn bg-warn-surface p-4 sm:p-5">
+      <p className="text-xs font-semibold text-warn mb-2">
         Fasting instructions. Please read carefully
       </p>
       {body}
@@ -510,12 +509,12 @@ export default function AppointmentForm() {
     ]
 
     return (
-      <div className="bg-white rounded-3xl shadow-xl shadow-navy/10 border border-line overflow-hidden animate-fade-up">
+      <div className="panel overflow-hidden animate-fade-up">
         <div className="px-6 sm:px-10 pt-8 sm:pt-10 pb-7 text-center border-b border-line bg-ok-surface/40">
-          <div className="mx-auto w-16 h-16 bg-ok rounded-full flex items-center justify-center mb-4 shadow-lg shadow-ok/25">
+          <div className="mx-auto w-16 h-16 bg-ok rounded-2xl flex items-center justify-center mb-4">
             <CheckCircle className="w-8 h-8 text-white" aria-hidden="true" />
           </div>
-          <h2 className="text-[22px] sm:text-[26px] font-extrabold text-navy tracking-tight text-balance">
+          <h2 className="text-[22px] sm:text-[26px] font-semibold text-navy tracking-tight text-balance">
             Appointment Successfully Booked!
           </h2>
           <p className="text-muted text-sm mt-1.5">Your appointment has been recorded.</p>
@@ -529,7 +528,7 @@ export default function AppointmentForm() {
                   <Icon className="w-4 h-4 text-brand" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
+                  <p className="text-xs font-semibold text-muted">
                     {label}
                   </p>
                   <p
@@ -547,14 +546,14 @@ export default function AppointmentForm() {
                   <ClipboardCheck className="w-4 h-4 text-brand" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
+                  <p className="text-xs font-semibold text-muted">
                     Laboratory Tests
                   </p>
                   <div className="flex flex-wrap gap-1.5 mt-1">
                     {formData.selectedTests.map(t => (
                       <span
                         key={t}
-                        className="px-2.5 py-1 bg-soft text-navy text-xs font-semibold rounded-full"
+                        className="px-2.5 py-1 bg-soft text-muted text-xs font-medium rounded-lg"
                       >
                         {t}
                       </span>
@@ -584,7 +583,7 @@ export default function AppointmentForm() {
           <div className="space-y-2.5">
             <Link
               href="/"
-              className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[48px] bg-brand text-white rounded-xl font-bold text-base hover:bg-brand-dark transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
+              className="btn btn-primary btn-lg w-full"
             >
               <House className="w-4 h-4" aria-hidden="true" />
               Back to Home
@@ -611,7 +610,7 @@ export default function AppointmentForm() {
                 setQuotaVersion(v => v + 1)
                 setQrCodeId('')
               }}
-              className="w-full px-6 py-3.5 min-h-[46px] bg-white border border-line text-brand rounded-xl font-semibold hover:bg-soft transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2"
+              className="btn btn-secondary btn-lg w-full"
             >
               Book Another Appointment
             </button>
@@ -622,20 +621,20 @@ export default function AppointmentForm() {
   }
 
   return (
-    <div className="bg-white rounded-3xl shadow-xl shadow-navy/10 border border-line overflow-hidden">
+    <div className="panel overflow-hidden">
       <div className="px-6 sm:px-8 pt-7 pb-6 border-b border-line">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-[20px] sm:text-[24px] font-extrabold text-navy tracking-tight">Book a Laboratory Appointment</h2>
+            <h2 className="text-[20px] sm:text-[24px] font-semibold text-navy tracking-tight">Book a Laboratory Appointment</h2>
             <p className="text-muted text-sm mt-1.5">Complete each step below to schedule your visit.</p>
           </div>
-          <span className="shrink-0 px-3 py-1.5 rounded-full bg-soft border border-line text-brand text-xs font-bold tabular-nums">
+          <span className="shrink-0 px-3 py-1.5 rounded-lg bg-soft border border-line text-brand text-xs font-semibold tabular-nums">
             {doneCount}/4 steps
           </span>
         </div>
         <div className="mt-4 h-2 rounded-full bg-line overflow-hidden">
           <div
-            className="h-full rounded-full bg-brand transition-all duration-500"
+            className="h-full rounded-full bg-brand duration-500"
             style={{ width: `${(doneCount / 4) * 100}%` }}
           />
         </div>
@@ -656,7 +655,7 @@ export default function AppointmentForm() {
         <StepCard step="1" title="Patient Information" done={stepsDone[0]}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-[13px] font-semibold text-navy mb-1.5">
+              <label className="label">
                 Last Name <span className="text-danger">*</span>
               </label>
               <input
@@ -669,7 +668,7 @@ export default function AppointmentForm() {
               />
             </div>
             <div>
-              <label className="block text-[13px] font-semibold text-navy mb-1.5">
+              <label className="label">
                 First Name <span className="text-danger">*</span>
               </label>
               <input
@@ -682,7 +681,7 @@ export default function AppointmentForm() {
               />
             </div>
             <div>
-              <label className="block text-[13px] font-semibold text-navy mb-1.5">
+              <label className="label">
                 Middle Name (optional)
               </label>
               <input
@@ -694,7 +693,7 @@ export default function AppointmentForm() {
               />
             </div>
             <div>
-              <label className="block text-[13px] font-semibold text-navy mb-1.5">
+              <label className="label">
                 Birthday <span className="text-danger">*</span>
               </label>
               <input
@@ -711,7 +710,7 @@ export default function AppointmentForm() {
             </div>
           </div>
           <div className="mt-4">
-            <label className="block text-[13px] font-semibold text-navy mb-1.5">
+            <label className="label">
               Contact Number <span className="text-danger">*</span>
             </label>
             <input
@@ -743,7 +742,7 @@ export default function AppointmentForm() {
               )}
             </div>
             <div>
-              <label className="block text-[13px] font-semibold text-navy mb-1.5">
+              <label className="label">
                 Health Facility Where Consulted <span className="text-danger">*</span>
               </label>
               <div className="relative">
@@ -776,7 +775,7 @@ export default function AppointmentForm() {
                 onClick={() => setFormData({ ...formData, yakapRegistered: opt.value })}
                 disabled={!hydrated}
                 aria-pressed={formData.yakapRegistered === opt.value}
-                className={`flex flex-col items-center gap-0.5 px-4 py-2.5 rounded-xl text-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
+                className={`flex flex-col items-center gap-0.5 px-4 py-2.5 rounded-xl text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
                   formData.yakapRegistered === opt.value
                     ? 'bg-white text-navy shadow-sm border border-brand/70 font-semibold'
                     : 'text-muted hover:text-ink border border-transparent'
@@ -799,7 +798,7 @@ export default function AppointmentForm() {
 
           {formData.yakapRegistered && (
             <div className="mt-4">
-              <label className="block text-[13px] font-semibold text-navy mb-1.5">
+              <label className="label">
                 YAKAP Facility <span className="text-danger">*</span>
               </label>
               <select
@@ -823,7 +822,7 @@ export default function AppointmentForm() {
           done={stepsDone[3]}
         >
           <div className="relative mb-3">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-faint pointer-events-none" />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
             <input
               type="search"
               value={testSearch}
@@ -836,7 +835,7 @@ export default function AppointmentForm() {
               <button
                 type="button"
                 onClick={() => setTestSearch('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-faint hover:bg-soft hover:text-brand"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-muted hover:bg-soft hover:text-brand"
                 aria-label="Clear search"
               >
                 <X className="w-4 h-4" />
@@ -887,7 +886,7 @@ export default function AppointmentForm() {
 
           {filteredTests.length === 0 ? (
             <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line bg-page p-6 text-center">
-              <SearchX className="w-5 h-5 text-faint" aria-hidden="true" />
+              <SearchX className="w-5 h-5 text-muted" aria-hidden="true" />
               <p className="text-sm text-muted">No tests match &ldquo;{testSearch}&rdquo;.</p>
             </div>
           ) : (
@@ -912,12 +911,12 @@ export default function AppointmentForm() {
                 return (
                   <label
                     key={test}
-                    className={`group flex flex-col gap-2 p-3.5 rounded-xl border-2 transition-all ${
+                    className={`group flex flex-col gap-2 p-3 rounded-xl border transition-colors ${
                       isFullyBooked
-                        ? 'border-line bg-disabled cursor-not-allowed opacity-80'
+                        ? 'border-line bg-disabled cursor-not-allowed'
                         : checked
-                        ? 'border-brand bg-soft shadow-sm cursor-pointer'
-                        : 'border-line bg-white hover:border-brand/60 hover:bg-soft/60 cursor-pointer'
+                        ? 'border-brand bg-soft cursor-pointer'
+                        : 'border-line bg-white hover:border-brand/60 hover:bg-soft cursor-pointer'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -946,7 +945,7 @@ export default function AppointmentForm() {
                         </div>
                       </div>
                       {config.requiresFasting ? (
-                        <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-warn-surface border border-warn/30 text-warn text-[10px] font-bold uppercase tracking-wide" title="Fasting required">
+                        <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-warn-surface border border-warn/30 text-warn text-[10px] font-semibold" title="Fasting required">
                           <Moon className="w-3 h-3" /> Fasting
                         </span>
                       ) : null}
@@ -960,7 +959,7 @@ export default function AppointmentForm() {
                       </div>
                     )}
                     {isFullyBooked && (
-                      <span className="self-start px-2 py-0.5 text-[11px] font-bold rounded-full bg-danger-surface text-danger border border-danger/30">
+                      <span className="badge self-start bg-danger-surface text-danger border-danger/30">
                         No online slots available for this test.
                       </span>
                     )}
@@ -977,7 +976,7 @@ export default function AppointmentForm() {
                   key={t}
                   type="button"
                   onClick={() => handleTestToggle(t)}
-                  className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 bg-navy text-white text-xs font-medium rounded-full hover:bg-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                  className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 bg-soft text-ink border border-line text-xs font-medium rounded-lg hover:border-brand hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
                   title={`Remove ${t}`}
                 >
                   {t}
@@ -995,7 +994,7 @@ export default function AppointmentForm() {
         {/* Privacy notice: transparency under RA 10173. This is a notice, not a
             consent checkbox — the City Health Office processes booking data to
             deliver the requested public health service. */}
-        <div className="flex gap-2.5 p-3.5 bg-soft border border-line rounded-2xl">
+        <div className="flex gap-2.5 p-4 rounded-xl border border-line border-l-4 border-l-brand bg-soft">
           <ShieldCheck className="w-4 h-4 mt-0.5 shrink-0 text-brand" />
           <p className="text-[13px] leading-relaxed text-ink">
             Your information is used only to schedule and prepare your laboratory
@@ -1012,13 +1011,13 @@ export default function AppointmentForm() {
         </div>
 
         {submitError && (
-          <div className="flex gap-2.5 p-4 bg-danger-surface border border-danger/30 rounded-2xl" role="alert">
+          <div className="flex gap-2.5 p-4 rounded-xl border border-danger/30 border-l-4 border-l-danger bg-danger-surface" role="alert">
             <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-danger" />
             <p className="text-sm text-danger leading-relaxed">{submitError}</p>
           </div>
         )}
 
-        <div className="bg-white rounded-2xl border border-line shadow-md shadow-navy/5 p-5 sm:p-6 sm:sticky sm:bottom-4 z-10">
+        <div className="card shadow-md p-5 sm:p-6 sm:sticky sm:bottom-4 z-10">
           {TURNSTILE_ENABLED && (
             <div className="mb-4">
               <TurnstileWidget
@@ -1051,7 +1050,7 @@ export default function AppointmentForm() {
           <button
             type="submit"
             disabled={isSubmitting || formData.selectedTests.length === 0 || ecgDayMismatch || Boolean(closedDayReason) || Boolean(blockedDayMessage)}
-            className="w-full px-6 py-4 min-h-[52px] bg-brand text-white rounded-xl transition-colors hover:bg-brand-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:bg-disabled disabled:text-disabled-text disabled:cursor-not-allowed font-bold text-base shadow-md shadow-brand/20"
+            className="btn btn-primary btn-lg w-full"
           >
             {isSubmitting ? (
               <span className="inline-flex items-center gap-2">

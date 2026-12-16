@@ -26,7 +26,7 @@ export const metadata: Metadata = {
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
     <section id={id} className="scroll-mt-24">
-      <h2 className="text-lg sm:text-xl font-bold text-navy tracking-tight mb-3">
+      <h2 className="text-lg sm:text-xl font-semibold text-navy tracking-tight mb-3">
         {title}
       </h2>
       <div className="space-y-3 text-[15px] leading-relaxed text-left hyphens-none text-ink">{children}</div>
@@ -38,19 +38,19 @@ export default function PrivacyPolicyPage() {
   return (
     <div className="min-h-screen bg-page">
       <SiteHeader />
-      <header className="relative overflow-hidden bg-gradient-to-b from-hero to-navy text-white">
-        <div className="absolute inset-0 bg-dot-grid opacity-70" aria-hidden="true" />
-        <div className="relative max-w-3xl mx-auto px-4 sm:px-6 pt-10 sm:pt-12 pb-8 sm:pb-10 text-center">
-          <p className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.18em] text-white/85 bg-white/10 border border-white/15 rounded-full px-3.5 py-1.5">
+      <header className="bg-navy text-white border-b border-navy">
+        <div className="absolute inset-0 hidden" aria-hidden="true" />
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-8 sm:pt-10 pb-8 sm:pb-10">
+          <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-white/80">
             City Health Office &middot; Bacolod City
           </p>
-          <div className="mx-auto w-14 h-14 rounded-2xl bg-white/15 backdrop-blur border border-white/20 flex items-center justify-center mt-5 mb-4 shadow-xl">
-            <ShieldCheck className="w-7 h-7" />
+          <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center mt-5 mb-4">
+            <ShieldCheck className="w-6 h-6" />
           </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight drop-shadow-sm">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
             Privacy Policy
           </h1>
-          <p className="mt-3 text-sm sm:text-base text-white/85 max-w-xl mx-auto">
+          <p className="mt-3 text-sm sm:text-base text-white/85 max-w-xl">
             CHO Laboratory Appointment System &middot; Republic Act No. 10173,
             the Data Privacy Act of 2012
           </p>
@@ -63,7 +63,7 @@ export default function PrivacyPolicyPage() {
       </header>
 
       <main className="max-w-3xl mx-auto px-4 sm:px-6 pb-16">
-        <div className="mt-6 bg-white rounded-3xl border border-line shadow-[0_1px_3px_rgba(23,43,69,0.06)] p-5 sm:p-8 space-y-9">
+        <div className="mt-6 card p-5 sm:p-8 space-y-9">
           <Section id="purpose" title="1. Purpose of this system">
             <p>
               The Bacolod City Health Office (CHO) Laboratory Appointment System lets

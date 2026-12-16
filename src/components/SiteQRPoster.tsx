@@ -39,32 +39,32 @@ export default function SiteQRPoster() {
   }
 
   return (
-    <div className="bg-white p-4 sm:p-8 rounded-2xl shadow-sm border border-line max-w-2xl mx-auto my-6">
-      <div className="text-center mb-6">
-        <h2 className="text-2xl font-bold text-navy mb-2">Site Access QR Code</h2>
-        <p className="text-muted">Display this poster at health stations for easy patient access</p>
+    <div className="card p-4 sm:p-8 max-w-2xl mx-auto my-6">
+      <div className="mb-6">
+        <h2 className="text-xl sm:text-2xl font-semibold text-ink mb-2">Site Access QR Code</h2>
+        <p className="text-sm text-muted">Display this poster at health stations for easy patient access</p>
       </div>
 
-      <div className="border-4 border-brand rounded-xl p-4 sm:p-8 bg-soft/50">
+      <div className="border-2 border-navy rounded-2xl p-4 sm:p-8 bg-page">
         <div className="text-center mb-6">
-          <h3 className="text-3xl font-bold text-navy mb-2">CHO Laboratory</h3>
-          <h4 className="text-xl font-semibold text-brand">Appointment Booking System</h4>
-          <p className="text-ink mt-2">City Health Office - Bacolod City</p>
+          <h3 className="text-2xl sm:text-3xl font-semibold text-navy mb-2">CHO Laboratory</h3>
+          <h4 className="text-lg sm:text-xl font-semibold text-brand">Appointment Booking System</h4>
+          <p className="text-sm text-muted mt-2">City Health Office - Bacolod City</p>
         </div>
 
         {resolved.ok ? (
           <>
             <div className="flex justify-center mb-6">
-              <div ref={qrWrapRef} className="bg-white p-4 rounded-lg shadow-md border-2 border-brand">
+              <div ref={qrWrapRef} className="bg-white p-4 rounded-xl border border-line">
                 <QRCodeCanvas value={resolved.url} size={256} level="H" />
               </div>
             </div>
 
             <div className="text-center space-y-2">
-              <p className="text-lg font-semibold text-ink">Scan to Book Your Appointment</p>
+              <p className="text-base sm:text-lg font-semibold text-ink">Scan to Book Your Appointment</p>
               <p className="text-sm text-muted break-all">Visit: {resolved.url}</p>
-              <div className="mt-4 p-3 bg-warn-surface border border-warn/30 rounded-lg">
-                <p className="text-sm text-warn font-medium">
+              <div className="mt-4 p-3 bg-white border border-line rounded-xl">
+                <p className="text-sm text-ink font-medium">
                   Available 24/7 • No Registration Required
                 </p>
               </div>
@@ -72,11 +72,11 @@ export default function SiteQRPoster() {
           </>
         ) : (
           <div
-            className="flex flex-col items-center gap-3 p-6 bg-danger-surface border-2 border-danger/30 rounded-xl text-center"
+            className="flex flex-col items-center gap-3 p-6 bg-danger-surface border border-danger/40 rounded-xl text-center"
             role="alert"
           >
             <AlertTriangle className="w-8 h-8 text-danger" />
-            <p className="font-bold text-danger">Patient site URL is not configured</p>
+            <p className="font-semibold text-danger">Patient site URL is not configured</p>
             <p className="text-sm text-danger max-w-md break-words">{resolved.reason}</p>
           </div>
         )}
@@ -86,16 +86,16 @@ export default function SiteQRPoster() {
         <div className="flex flex-col sm:flex-row justify-center gap-3 sm:gap-4 mt-6">
           <button
             onClick={handleDownload}
-            className="flex items-center justify-center px-6 py-3 bg-brand text-white rounded-xl hover:bg-brand-dark transition-colors font-medium"
+            className="btn btn-primary btn-lg"
           >
-            <Download className="w-5 h-5 mr-2" />
+            <Download className="w-5 h-5" />
             Download Poster
           </button>
           <button
             onClick={handlePrint}
-            className="flex items-center justify-center px-6 py-3 bg-navy text-white rounded-xl hover:bg-navy/90 transition-colors font-medium"
+            className="btn btn-secondary btn-lg"
           >
-            <Printer className="w-5 h-5 mr-2" />
+            <Printer className="w-5 h-5" />
             Print Poster
           </button>
         </div>

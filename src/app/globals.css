@@ -1,38 +1,57 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f4f8fc;
-  --foreground: #172b45;
+  --background: #f3f6fa;
+  --foreground: #12243a;
 }
 
 @theme {
+  /* Brand: one accent and one dark field. No hue gradients on surfaces. */
   --color-brand: #0866c6;
   --color-brand-dark: #0657ab;
-  --color-navy: #073b5a;
-  --color-hero: #075985;
-  --color-hero-teal: #087fa3;
-  --color-accent: #22b8d6;
-  --color-page: #f4f8fc;
-  --color-ink: #172b45;
-  --color-muted: #647a96;
-  --color-faint: #8ca0b8;
-  --color-line: #dce6f0;
-  --color-soft: #eaf4ff;
-  --color-ok: #16845b;
-  --color-ok-surface: #eaf8f0;
-  --color-warn: #a65b00;
-  --color-warn-surface: #fff7e6;
-  --color-danger: #c73535;
-  --color-danger-surface: #fff0f0;
-  --color-disabled: #e4ebf3;
-  --color-disabled-text: #8495a9;
+  --color-navy: #0b3554;
+  --color-hero: #0a4f78;
+  /* Kept for compatibility; the hero is a single solid field now. */
+  --color-hero-teal: #0a4f78;
+  --color-accent: #0866c6;
+
+  /* Neutral ramp, tinted toward a public-office blue-grey. */
+  --color-page: #f3f6fa;
+  --color-ink: #12243a;
+  --color-muted: #51657f;
+  --color-faint: #62758e;
+  --color-line: #d9e2ec;
+  --color-soft: #eef4fb;
+
+  /* Status colours are always paired with a text label, never colour alone. */
+  --color-ok: #146c4b;
+  --color-ok-surface: #e9f6ef;
+  --color-warn: #8f5300;
+  --color-warn-surface: #fdf4e3;
+  --color-danger: #b42323;
+  --color-danger-surface: #fdeeee;
+  --color-disabled: #e8eef5;
+  --color-disabled-text: #6f849c;
+
+  /* One radius scale: controls 10px, cards 14px, panels 20px. */
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.875rem;
+  --radius-3xl: 1.25rem;
+
+  /* Neutral, small shadows; no coloured shadows. */
+  --shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.06);
+  --shadow-md: 0 2px 6px -1px rgb(15 23 42 / 0.08), 0 1px 2px -1px rgb(15 23 42 / 0.05);
+  --shadow-lg: 0 10px 24px -8px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.06);
+  --shadow-xl: 0 18px 40px -12px rgb(15 23 42 / 0.18), 0 4px 10px -4px rgb(15 23 42 / 0.08);
+  --shadow-2xl: 0 24px 56px -14px rgb(15 23 42 / 0.24);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: var(--font-geist-mono);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 
 html {
@@ -66,7 +85,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 @keyframes fade-up {
   from {
     opacity: 0;
-    transform: translateY(16px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -75,24 +94,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 }
 
 .animate-fade-up {
-  animation: fade-up 0.5s ease-out both;
-}
-
-.bg-dot-grid {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1px);
-  background-size: 22px 22px;
-}
-
-/* Decorative architectural silhouette for the booking hero.
-   Two low-opacity skyline layers in muted blue and teal, tiled horizontally
-   and faded toward the top so they read as depth rather than an image. */
-.bg-skyline {
-  background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 240'><g fill='%2322B8D6' fill-opacity='0.11'><rect x='0' y='130' width='80' height='110'/><rect x='86' y='80' width='54' height='160'/><rect x='146' y='150' width='96' height='90'/><rect x='248' y='60' width='44' height='180'/><rect x='298' y='120' width='76' height='120'/><rect x='380' y='165' width='120' height='75'/><rect x='506' y='95' width='52' height='145'/><rect x='564' y='140' width='92' height='100'/><rect x='662' y='75' width='66' height='165'/><rect x='734' y='155' width='104' height='85'/><rect x='844' y='110' width='48' height='130'/><rect x='898' y='130' width='114' height='110'/><rect x='1018' y='90' width='62' height='150'/><rect x='1086' y='130' width='114' height='110'/></g><g fill='%23087FA3' fill-opacity='0.5'><rect x='0' y='175' width='70' height='65'/><rect x='78' y='145' width='90' height='95'/><rect x='176' y='185' width='60' height='55'/><rect x='244' y='155' width='110' height='85'/><rect x='362' y='190' width='70' height='50'/><rect x='440' y='150' width='85' height='90'/><rect x='533' y='185' width='55' height='55'/><rect x='596' y='160' width='100' height='80'/><rect x='704' y='195' width='65' height='45'/><rect x='777' y='155' width='95' height='85'/><rect x='880' y='185' width='70' height='55'/><rect x='958' y='150' width='95' height='90'/><rect x='1061' y='190' width='60' height='50'/><rect x='1129' y='175' width='71' height='65'/><g fill='%23FFFFFF' fill-opacity='0.24'><rect x='634' y='181' width='24' height='8'/><rect x='642' y='173' width='8' height='24'/></g></g></svg>");
-  background-repeat: repeat-x;
-  background-position: bottom left;
-  background-size: auto 100%;
-  -webkit-mask-image: linear-gradient(to top, #000 42%, rgba(0, 0, 0, 0) 100%);
-  mask-image: linear-gradient(to top, #000 42%, rgba(0, 0, 0, 0) 100%);
+  animation: fade-up 0.25s ease-out both;
 }
 
 /* Thin elegant scrollbars for tables and modals */
@@ -109,4 +111,78 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 }
 .slim-scroll::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
+}
+
+/* Shared components. Every page and dialog uses these instead of its own
+   one-off button, input, card and table styling, so the two halves of the
+   system (patient booking and staff portal) stay identical. */
+@layer components {
+  /* Buttons: one radius, one height scale, one focus ring. */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 min-h-[40px] text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed;
+  }
+  .btn-lg {
+    @apply min-h-[48px] px-5 text-base;
+  }
+  .btn-sm {
+    @apply min-h-[36px] px-3 text-sm;
+  }
+  .btn-primary {
+    @apply bg-brand text-white shadow-sm hover:bg-brand-dark disabled:bg-disabled disabled:text-disabled-text disabled:shadow-none;
+  }
+  .btn-secondary {
+    @apply bg-white text-ink border border-line hover:bg-soft hover:border-brand/40 disabled:bg-disabled/60 disabled:text-disabled-text;
+  }
+  .btn-danger {
+    @apply bg-danger text-white shadow-sm hover:bg-danger/90 disabled:opacity-60 disabled:shadow-none;
+  }
+  .btn-ghost {
+    @apply text-ink hover:bg-soft disabled:text-disabled-text;
+  }
+
+  /* Fields: 16px text on mobile so iOS does not zoom, one border, one ring. */
+  .field {
+    @apply w-full rounded-xl border border-line bg-white px-3.5 min-h-[44px] text-base text-ink placeholder:text-faint outline-none transition-colors focus:border-brand focus:ring-2 focus:ring-brand/20 disabled:bg-disabled disabled:text-disabled-text disabled:cursor-not-allowed;
+  }
+  .field-sm {
+    @apply min-h-[40px] px-3 text-sm;
+  }
+  .label {
+    @apply block text-sm font-semibold text-ink mb-1.5;
+  }
+  .hint {
+    @apply text-xs leading-relaxed text-muted;
+  }
+
+  /* Surfaces: hairline borders, neutral shadow only where a surface floats. */
+  .card {
+    @apply bg-white border border-line rounded-2xl;
+  }
+  .panel {
+    @apply bg-white border border-line rounded-3xl shadow-lg;
+  }
+  .section-title {
+    @apply text-base font-semibold text-ink;
+  }
+  .table-head {
+    @apply px-3 py-2.5 text-left text-xs font-semibold text-muted whitespace-nowrap;
+  }
+
+  /* Status badges always carry a text label next to the colour. */
+  .badge {
+    @apply inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-xs font-semibold;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
