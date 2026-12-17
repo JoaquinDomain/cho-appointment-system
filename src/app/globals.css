@@ -85,6 +85,32 @@ html {
   font-weight: 600;
 }
 
+/* Shared surfaces: the patient page and the staff portal use the same card,
+   panel and button shapes so they read as one application. */
+.lab-ui .card {
+  border-radius: 1.5rem;
+  border-color: var(--color-line);
+  box-shadow: 0 8px 24px rgba(20, 74, 138, 0.06);
+}
+
+.lab-ui .panel {
+  border-radius: 1.5rem;
+  border-color: var(--color-line);
+  box-shadow: 0 12px 34px rgba(20, 74, 138, 0.12);
+}
+
+.lab-ui .btn {
+  border-radius: 0.875rem;
+}
+
+.lab-ui .btn-secondary {
+  border-color: var(--color-line);
+}
+
+.lab-ui .btn-primary {
+  box-shadow: 0 8px 18px rgba(10, 99, 195, 0.22);
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
