@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
-import { Menu, X, House, ShieldCheck, LogIn } from 'lucide-react'
+import { Menu, X, House, ShieldCheck } from 'lucide-react'
 
 const LINK_CLASS =
   'w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl text-sm font-semibold text-ink hover:bg-soft hover:text-brand transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40'
@@ -69,15 +69,6 @@ export default function SiteHeader() {
             >
               <ShieldCheck className="w-4 h-4 text-brand" />
               Privacy Policy
-            </Link>
-            <Link
-              href="/admin"
-              role="menuitem"
-              className={LINK_CLASS}
-              onClick={() => setOpen(false)}
-            >
-              <LogIn className="w-4 h-4 text-brand" />
-              CHO Staff Login
             </Link>
           </div>
         </>

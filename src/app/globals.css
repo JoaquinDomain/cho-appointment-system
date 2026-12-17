@@ -58,6 +58,33 @@ html {
   scroll-behavior: smooth;
 }
 
+/* Public booking surface: palette of the approved mobile reference design.
+   Scoped so the staff portal keeps the base tokens. */
+.lab-ui {
+  --color-brand: #0a63c3;
+  --color-brand-dark: #0754a6;
+  --color-navy: #0f2a4a;
+  --color-page: #e9f3ff;
+  --color-ink: #17375c;
+  --color-muted: #5b7491;
+  --color-faint: #7e97b3;
+  --color-line: #d7e5f6;
+  --color-soft: #eef6ff;
+  --color-hero: #0a63c3;
+  --color-accent: #0a63c3;
+}
+
+.lab-ui .field {
+  border-radius: 0.75rem;
+  border-color: #cbd9e9;
+  min-height: 2.9rem;
+}
+
+.lab-ui .label {
+  color: var(--color-navy);
+  font-weight: 600;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
