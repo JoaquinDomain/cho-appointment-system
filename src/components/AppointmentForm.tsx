@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
-import { User, MapPin, AlertCircle, CheckCircle, Check, ChevronDown, Search, SearchX, X, Moon, ClipboardCheck, ShieldCheck, CalendarDays, FileText, House, Info } from 'lucide-react'
+import { User, MapPin, AlertCircle, CheckCircle, Check, ChevronDown, Search, SearchX, X, Clock, Phone, ClipboardCheck, ShieldCheck, CalendarDays, FileText, House, Info } from 'lucide-react'
 import DatePicker from '@/components/DatePicker'
 import { HEALTH_FACILITIES, TEST_CONFIG, FASTING_REQUIRED_TESTS, ECG_LABEL, ECG_WEEKDAY, unavailableDateReason } from '@/lib/types'
 import { useHydrated } from '@/lib/useHydrated'
@@ -78,21 +78,21 @@ function StepCard({
   children: React.ReactNode
 }) {
   return (
-    <section className="card overflow-hidden">
-      <div className="flex items-center gap-3 px-5 sm:px-6 py-4 border-b border-line">
+    <section className="overflow-hidden rounded-3xl border border-line bg-white shadow-[0_8px_24px_rgba(20,74,138,0.06)]">
+      <div className="flex items-center gap-3 px-5 pt-5 sm:px-6">
         <div
-          className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm font-semibold shrink-0 transition-colors ${
-            done ? 'bg-brand text-white' : 'bg-soft text-navy'
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white transition-colors ${
+            done ? 'bg-brand' : 'bg-gradient-to-br from-[#2f8ff0] to-brand'
           }`}
         >
           {done ? <Check className="w-4 h-4" aria-label="Completed" /> : step}
         </div>
-        <div className="flex-1 min-w-0">
-          <h3 className="text-base font-semibold text-navy leading-tight">{title}</h3>
-          {subtitle ? <p className="text-xs text-muted truncate">{subtitle}</p> : null}
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[18px] font-bold leading-tight text-navy sm:text-[19px]">{title}</h3>
+          {subtitle ? <p className="truncate text-xs text-muted">{subtitle}</p> : null}
         </div>
       </div>
-      <div className="p-5 sm:p-6">{children}</div>
+      <div className="px-5 pb-5 pt-4 sm:px-6 sm:pb-6">{children}</div>
     </section>
   )
 }
@@ -464,7 +464,6 @@ export default function AppointmentForm() {
     true,
     formData.selectedTests.length > 0,
   ]
-  const doneCount = stepsDone.filter(Boolean).length
 
   const filteredTests = testConfigs.filter(c =>
     c.label.toLowerCase().includes(testSearch.trim().toLowerCase())
@@ -621,26 +620,8 @@ export default function AppointmentForm() {
   }
 
   return (
-    <div className="panel overflow-hidden">
-      <div className="px-6 sm:px-8 pt-7 pb-6 border-b border-line">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-[20px] sm:text-[24px] font-semibold text-navy tracking-tight">Book a Laboratory Appointment</h2>
-            <p className="text-muted text-sm mt-1.5">Complete each step below to schedule your visit.</p>
-          </div>
-          <span className="shrink-0 px-3 py-1.5 rounded-lg bg-soft border border-line text-brand text-xs font-semibold tabular-nums">
-            {doneCount}/4 steps
-          </span>
-        </div>
-        <div className="mt-4 h-2 rounded-full bg-line overflow-hidden">
-          <div
-            className="h-full rounded-full bg-brand duration-500"
-            style={{ width: `${(doneCount / 4) * 100}%` }}
-          />
-        </div>
-      </div>
-
-      <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 bg-page">
+    <div className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-4">
         {/* Honeypot anti-bot field: invisible to humans, bots fill it in. */}
         <input
           type="text"
@@ -658,52 +639,64 @@ export default function AppointmentForm() {
               <label className="label">
                 Last Name <span className="text-danger">*</span>
               </label>
-              <input
-                type="text"
-                required
-                value={formData.lastName}
-                onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                className={FIELD_CLASS}
-                placeholder="Cruz"
-              />
+              <div className="relative">
+                <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+                <input
+                  type="text"
+                  required
+                  value={formData.lastName}
+                  onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
+                  className={`${FIELD_CLASS} pl-10`}
+                  placeholder="Cruz"
+                />
+              </div>
             </div>
             <div>
               <label className="label">
                 First Name <span className="text-danger">*</span>
               </label>
-              <input
-                type="text"
-                required
-                value={formData.firstName}
-                onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                className={FIELD_CLASS}
-                placeholder="Juan"
-              />
+              <div className="relative">
+                <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+                <input
+                  type="text"
+                  required
+                  value={formData.firstName}
+                  onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
+                  className={`${FIELD_CLASS} pl-10`}
+                  placeholder="Juan"
+                />
+              </div>
             </div>
             <div>
               <label className="label">
                 Middle Name (optional)
               </label>
-              <input
-                type="text"
-                value={formData.middleName}
-                onChange={(e) => setFormData({ ...formData, middleName: e.target.value })}
-                className={FIELD_CLASS}
-                placeholder="Dela Cruz"
-              />
+              <div className="relative">
+                <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+                <input
+                  type="text"
+                  value={formData.middleName}
+                  onChange={(e) => setFormData({ ...formData, middleName: e.target.value })}
+                  className={`${FIELD_CLASS} pl-10`}
+                  placeholder="Dela Cruz"
+                />
+              </div>
             </div>
             <div>
               <label className="label">
                 Birthday <span className="text-danger">*</span>
               </label>
-              <input
-                type="date"
-                required
-                value={formData.birthdate}
-                max={todayStr}
-                onChange={(e) => setFormData({ ...formData, birthdate: e.target.value })}
-                className={FIELD_CLASS}
-              />
+              <div className="relative">
+                <CalendarDays className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+                <input
+                  type="date"
+                  required
+                  value={formData.birthdate}
+                  max={todayStr}
+                  onChange={(e) => setFormData({ ...formData, birthdate: e.target.value })}
+                  className={`${FIELD_CLASS} pl-10`}
+                />
+              </div>
               {formData.birthdate && ageFromBirthdate(formData.birthdate) !== null && (
                 <p className="mt-1 text-xs text-muted">Age: {ageFromBirthdate(formData.birthdate)} years old</p>
               )}
@@ -713,14 +706,17 @@ export default function AppointmentForm() {
             <label className="label">
               Contact Number <span className="text-danger">*</span>
             </label>
-            <input
-              type="tel"
-              required
-              value={formData.contactNumber}
-              onChange={(e) => setFormData({ ...formData, contactNumber: e.target.value })}
-              className={FIELD_CLASS}
-              placeholder="e.g. 0917 123 4567"
-            />
+            <div className="relative">
+              <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+              <input
+                type="tel"
+                required
+                value={formData.contactNumber}
+                onChange={(e) => setFormData({ ...formData, contactNumber: e.target.value })}
+                className={`${FIELD_CLASS} pl-10`}
+                placeholder="e.g. 0917 123 4567"
+              />
+            </div>
           </div>
         </StepCard>
 
@@ -911,11 +907,11 @@ export default function AppointmentForm() {
                 return (
                   <label
                     key={test}
-                    className={`group flex flex-col gap-2 p-3 rounded-xl border transition-colors ${
+                    className={`group flex flex-col gap-2 rounded-2xl border px-3.5 py-3 transition-colors ${
                       isFullyBooked
                         ? 'border-line bg-disabled cursor-not-allowed'
                         : checked
-                        ? 'border-brand bg-soft cursor-pointer'
+                        ? 'border-brand bg-[#eaf3ff] cursor-pointer'
                         : 'border-line bg-white hover:border-brand/60 hover:bg-soft cursor-pointer'
                     }`}
                   >
@@ -945,8 +941,8 @@ export default function AppointmentForm() {
                         </div>
                       </div>
                       {config.requiresFasting ? (
-                        <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-warn-surface border border-warn/30 text-warn text-[10px] font-semibold" title="Fasting required">
-                          <Moon className="w-3 h-3" /> Fasting
+                        <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-warn-surface border border-warn/30 px-2 py-0.5 text-[10px] font-bold text-warn" title="Fasting required">
+                          <Clock className="w-3 h-3" /> FASTING
                         </span>
                       ) : null}
                     </div>
@@ -1017,7 +1013,7 @@ export default function AppointmentForm() {
           </div>
         )}
 
-        <div className="card shadow-md p-5 sm:p-6 sm:sticky sm:bottom-4 z-10">
+        <div className="rounded-3xl border border-line bg-white p-4 shadow-[0_8px_24px_rgba(20,74,138,0.08)] sm:sticky sm:bottom-28 z-10 sm:p-5">
           {TURNSTILE_ENABLED && (
             <div className="mb-4">
               <TurnstileWidget
