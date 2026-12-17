@@ -77,7 +77,7 @@ export default function ChangePasswordModal({
   }
 
   const wrapperClass = forced
-    ? 'relative min-h-screen bg-navy flex items-center justify-center p-4 overflow-hidden'
+    ? 'lab-ui relative min-h-screen bg-page flex items-center justify-center p-4 overflow-hidden'
     : 'fixed inset-0 z-50 bg-navy/40 flex items-center justify-center p-4 overflow-y-auto'
 
   return (
@@ -101,7 +101,7 @@ export default function ChangePasswordModal({
         )}
 
         <div className="sticky top-0 z-10 bg-white border-b border-line text-center mb-6 pb-4">
-          <div className="mx-auto w-14 h-14 rounded-2xl bg-brand flex items-center justify-center mb-4 shadow-lg">
+          <div className="mx-auto w-16 h-16 rounded-2xl bg-gradient-to-br from-[#2f8ff0] to-brand flex items-center justify-center mb-4 text-white shadow-[0_10px_22px_rgba(10,99,195,0.28)]">
             {success ? <Check className="w-7 h-7 text-white" /> : <KeyRound className="w-7 h-7 text-white" />}
           </div>
           <h2 id="change-password-title" className="text-xl font-semibold tracking-tight text-navy">

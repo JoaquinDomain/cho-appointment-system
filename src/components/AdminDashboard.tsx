@@ -619,17 +619,17 @@ export default function AdminDashboard() {
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-6">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-navy flex items-center justify-center shadow-md shrink-0">
-              <LayoutDashboard className="w-6 h-6 text-white" />
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#2f8ff0] to-brand flex items-center justify-center text-white shadow-[0_10px_22px_rgba(10,99,195,0.28)] shrink-0">
+              <LayoutDashboard className="w-6 h-6" />
             </div>
             <div>
               <p className="text-xs font-semibold text-brand">City Health Office &middot; Bacolod City</p>
-              <h1 className="text-2xl font-semibold text-navy mt-0.5">Admin Dashboard</h1>
+              <h1 className="text-[26px] font-extrabold tracking-tight text-navy mt-0.5 sm:text-[30px]">Admin Dashboard</h1>
             </div>
           </div>
           <button
             onClick={() => setShowScanner(!showScanner)}
-            className="btn btn-secondary bg-navy text-white border-navy hover:bg-navy/90 hover:border-navy"
+            className="btn btn-primary"
           >
             <Scan className="w-4 h-4" />
             {showScanner ? 'Close Scanner' : 'Scan QR Code'}
@@ -647,10 +647,10 @@ export default function AdminDashboard() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold text-muted">Total Appointments</p>
-                <p className="text-2xl sm:text-3xl font-semibold tabular-nums text-ink mt-1">{stats.total}</p>
+                <p className="text-[28px] sm:text-[32px] font-extrabold leading-none tabular-nums text-navy mt-1.5">{stats.total}</p>
                 <p className="text-xs text-muted mt-0.5">Across all dates</p>
               </div>
-              <div className="w-11 h-11 rounded-xl bg-soft flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-2xl bg-[#e3f0ff] flex items-center justify-center shrink-0">
                 <Users className="w-5 h-5 text-brand" />
               </div>
             </div>
@@ -664,10 +664,10 @@ export default function AdminDashboard() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold text-muted">Today&apos;s Appointments</p>
-                <p className="text-2xl sm:text-3xl font-semibold tabular-nums text-ink mt-1">{stats.today}</p>
+                <p className="text-[28px] sm:text-[32px] font-extrabold leading-none tabular-nums text-navy mt-1.5">{stats.today}</p>
                 <p className="text-xs text-muted mt-0.5">Scheduled for today</p>
               </div>
-              <div className="w-11 h-11 rounded-xl bg-warn-surface flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-2xl bg-warn-surface flex items-center justify-center shrink-0">
                 <CalendarCheck className="w-5 h-5 text-warn" />
               </div>
             </div>
@@ -681,10 +681,10 @@ export default function AdminDashboard() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold text-muted">YAKAP Registered</p>
-                <p className="text-2xl sm:text-3xl font-semibold tabular-nums text-ink mt-1">{stats.yakap}</p>
+                <p className="text-[28px] sm:text-[32px] font-extrabold leading-none tabular-nums text-navy mt-1.5">{stats.yakap}</p>
                 <p className="text-xs text-muted mt-0.5">PhilHealth YAKAP members</p>
               </div>
-              <div className="w-11 h-11 rounded-xl bg-ok-surface flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-2xl bg-ok-surface flex items-center justify-center shrink-0">
                 <HeartHandshake className="w-5 h-5 text-ok" />
               </div>
             </div>
@@ -722,7 +722,7 @@ export default function AdminDashboard() {
           </button>
           <button
             onClick={() => setShowQuotas(v => !v)}
-            className={`btn ${showQuotas ? 'bg-navy text-white border-navy' : 'bg-white border-line text-ink hover:bg-soft'}`}
+            className={`btn ${showQuotas ? 'bg-brand text-white border-brand shadow-sm' : 'btn-secondary'}`}
             aria-expanded={showQuotas}
           >
             <BarChart3 className="w-4 h-4" />
@@ -740,7 +740,7 @@ export default function AdminDashboard() {
             onClick={() => { setPage(1); setYakapOnly(v => !v) }}
             aria-pressed={yakapOnly}
             title="Show only YAKAP-registered patients"
-            className={`btn ${yakapOnly ? 'bg-navy text-white border-navy' : 'bg-white border-line text-ink hover:bg-soft'}`}
+            className={`btn ${yakapOnly ? 'bg-brand text-white border-brand shadow-sm' : 'btn-secondary'}`}
           >
             <HeartHandshake className="w-4 h-4" />
             YAKAP only
@@ -972,7 +972,7 @@ export default function AdminDashboard() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted w-4 h-4 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search last name, first name, or appointment ID..."
+                placeholder="Search name, contact, or ID"
                 value={searchTerm}
                 onChange={(e) => { setPage(1); setSearchTerm(e.target.value) }}
                 className="field field-sm pl-9"
@@ -992,12 +992,12 @@ export default function AdminDashboard() {
               </select>
             </div>
             <div className="relative">
-              <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-muted w-4 h-4 pointer-events-none" />
               <input
                 type="date"
                 value={dateFilter}
                 onChange={(e) => { setPage(1); setDateFilter(e.target.value) }}
-                className="field field-sm pl-9"
+                className="field field-sm"
+                aria-label="Filter by appointment date"
               />
             </div>
             <div className="relative">
